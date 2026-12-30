@@ -71,6 +71,7 @@ enum How {
     Python,
 }
 
+#[derive(Debug)]
 enum Event {
     Task(String),
     Say(String),
@@ -1910,6 +1911,7 @@ pub fn table(results: &[CaseResult]) -> String {
 mod tests {
     use super::*;
     use crate::util::TempDir;
+    use proptest::strategy::Strategy;
 
     #[test]
     fn regions_cover_each_change_with_context() {
@@ -1921,6 +1923,176 @@ mod tests {
         let new = ["a", "B", "c", "D", "e", "f", "g", "h"];
         assert_eq!(regions(&old, &new), vec![(0..5, 0..5)]);
         assert!(regions(&old, &old).is_empty());
+    }
+
+    fn any_text() -> impl proptest::strategy::Strategy<Value = String> {
+        use proptest::prelude::*;
+        prop_oneof![
+            "(.|\\n){0,24}",
+            "[ -~\\n\\t]{0,40}",
+            Just("{\"role\": \"user\", \"content\": \"x\"}".to_string()),
+            Just("{\"type\": \"shell\", \"command\": \"git log\"}".to_string()),
+            Just("{\"trajectory\": []}".to_string()),
+            Just("{\"messages\": []}".to_string()),
+            Just("line one\nline two\n".to_string()),
+            Just("\\n is not a newline, \\\\ is a backslash, \u{e9}\u{4e2d}".to_string()),
+        ]
+    }
+
+    fn any_event() -> impl proptest::strategy::Strategy<Value = Event> {
+        use proptest::prelude::*;
+        let path = "[a-z][a-z/._-]{0,11}";
+        prop_oneof![
+            // A prompt or a message without text is not a step in any shape.
+            any_text()
+                .prop_filter("not blank", |t| !t.trim().is_empty())
+                .prop_map(Event::Task),
+            any_text()
+                .prop_filter("not blank", |t| !t.trim().is_empty())
+                .prop_map(Event::Say),
+            (any_text(), any_text()).prop_map(|(c, o)| Event::Shell(c, o)),
+            (path, any_text()).prop_map(|(p, o)| Event::Read(p, o)),
+            (path, any_text()).prop_map(|(p, c)| Event::Write(p, c)),
+            (path, any_text(), any_text()).prop_map(|(p, o, n)| Event::Edit(p, o, n)),
+            ("https://example\\.org/[a-z/]{0,10}", any_text())
+                .prop_map(|(u, o)| Event::Fetch(u, o)),
+        ]
+    }
+
+    /// What a step must hold for the event it was rendered from.
+    fn carries(step: &crate::trace::transcript::Step, event: &Event) -> bool {
+        use crate::trace::transcript::Action;
+        match (event, &step.action) {
+            (Event::Task(text), Action::Prompt) => step.observation == *text,
+            (Event::Say(text), Action::Message { text: found }) => found == text,
+            (Event::Shell(command, output), Action::Shell { command: found }) => {
+                found == command && step.observation == *output
+            }
+            (Event::Read(path, output), Action::Read { path: found }) => {
+                found == path && step.observation == *output
+            }
+            (
+                Event::Write(path, content),
+                Action::Write {
+                    path: p,
+                    content: c,
+                },
+            ) => p == path && c == content,
+            (
+                Event::Edit(path, old, new),
+                Action::Edit {
+                    path: p,
+                    old: o,
+                    new: n,
+                },
+            ) => p == path && o == old && n == new,
+            (Event::Fetch(url, output), Action::Fetch { url: found }) => {
+                found == url && step.observation == *output
+            }
+            _ => false,
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: std::env::var("PROPTEST_CASES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(64),
+            failure_persistence: None,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        /// Whatever the commands, files and outputs contain, the three
+        /// structured shapes are recognised and give back the run they were
+        /// written from, step for step.
+        #[test]
+        fn the_structured_shapes_carry_any_run(
+            events in proptest::collection::vec(any_event(), 1..10),
+        ) {
+            for format in ["native", "chat", "blocks"] {
+                let text = render(&events, format);
+                let (steps, found) = crate::trace::transcript::load(&text, None)
+                    .map_err(|e| proptest::test_runner::TestCaseError::fail(format!("{format}: {e}")))?;
+                // Prompts and messages alone read the same in the chat and
+                // in the block shape; a tool call tells the two apart.
+                if events
+                    .iter()
+                    .any(|e| !matches!(e, Event::Task(_) | Event::Say(_)))
+                {
+                    proptest::prop_assert_eq!(found.as_str(), format);
+                }
+                proptest::prop_assert_eq!(steps.len(), events.len(), "{}", format);
+                for (step, event) in steps.iter().zip(&events) {
+                    proptest::prop_assert!(carries(step, event), "{}: {:?}", format, step);
+                }
+            }
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: std::env::var("PROPTEST_CASES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(64),
+            failure_persistence: None,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        /// A command-loop trajectory keeps the thought, the command and the
+        /// output of every turn, whatever they contain. Commands that start
+        /// with one of the loop's own verbs (`open`, `edit`, ...) are left
+        /// out: in this shape they are editor actions, not shell commands.
+        #[test]
+        fn a_trajectory_carries_thoughts_commands_and_outputs(
+            task in any_text().prop_filter("not blank", |t| !t.trim().is_empty()),
+            turns in proptest::collection::vec(
+                (
+                    proptest::option::of(
+                        any_text().prop_filter("not blank", |t| !t.trim().is_empty()),
+                    ),
+                    any_text().prop_filter("a shell command", |c| {
+                        let verb = c.split_whitespace().next().unwrap_or("");
+                        !verb.is_empty()
+                            && ![
+                                "open", "goto", "scroll_down", "scroll_up", "create", "edit",
+                                "submit", "exit",
+                            ]
+                            .contains(&verb)
+                    }),
+                    any_text(),
+                ),
+                1..8,
+            ),
+        ) {
+            use crate::trace::transcript::Action;
+            let mut events = vec![Event::Task(task.clone())];
+            for (thought, command, output) in &turns {
+                if let Some(thought) = thought {
+                    events.push(Event::Say(thought.clone()));
+                }
+                events.push(Event::Shell(command.clone(), output.clone()));
+            }
+            let text = render(&events, "trajectory");
+            let (steps, found) = crate::trace::transcript::load(&text, None)
+                .map_err(proptest::test_runner::TestCaseError::fail)?;
+            proptest::prop_assert_eq!(found.as_str(), "trajectory");
+            proptest::prop_assert_eq!(steps.len(), events.len());
+            for (step, event) in steps.iter().zip(&events) {
+                let same = match (event, &step.action) {
+                    (Event::Task(text), Action::Prompt) => step.observation == *text,
+                    (Event::Say(text), Action::Message { text: found }) => found == text,
+                    // The action of a turn is taken without the blank
+                    // space around it.
+                    (Event::Shell(command, output), Action::Shell { command: found }) => {
+                        found.trim() == command.trim() && step.observation == *output
+                    }
+                    _ => false,
+                };
+                proptest::prop_assert!(same, "{:?} for {:?}", step, event);
+            }
+        }
     }
 
     #[test]

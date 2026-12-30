@@ -18,11 +18,13 @@ sh examples/demo.sh
 
 git must be on `PATH`. Nothing above needs the network; `bench repos` does.
 
-The property tests in `tests/properties.rs` run 48 cases each. For a deeper
-search:
+The property tests run 48 or 64 cases each: the parsers and shell quoting
+in `tests/properties.rs`, the transcript shapes in
+`src/bench/transcripts.rs`, the alignment on runs with known truth in
+`src/trace/mod.rs`. For a deeper search:
 
 ```bash
-PROPTEST_CASES=5000 cargo test --test properties
+PROPTEST_CASES=5000 cargo test
 ```
 
 ## Ground rules

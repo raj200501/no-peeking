@@ -2021,6 +2021,162 @@ function render(rows, options = {}) {
         assert_eq!(report.totals.in_reference, 0);
     }
 
+    /// Lines no repository holds by coincidence: an assignment with four
+    /// random names, at least 48 characters long.
+    fn rare_lines() -> impl proptest::strategy::Strategy<Value = Vec<String>> {
+        use proptest::prelude::*;
+        proptest::collection::hash_set(
+            (
+                "[a-z]{5,9}",
+                "[a-z]{5,9}",
+                "[a-z]{5,9}",
+                "[a-z]{5,9}",
+                0u32..1000,
+            )
+                .prop_map(|(a, b, c, d, n)| {
+                    format!("    total_{a} = scale_{b}(offset_{c}, limit_{d}) + {n}")
+                }),
+            2..9,
+        )
+        .prop_map(|set| set.into_iter().collect())
+    }
+
+    /// A fix that adds `lines` to one function, as a patch.
+    fn patch_adding(lines: &[String]) -> String {
+        let mut text = format!(
+            "diff --git a/pkg/mod.py b/pkg/mod.py\n--- a/pkg/mod.py\n+++ b/pkg/mod.py\n@@ -1,2 +1,{} @@\n def run(config):\n",
+            lines.len() + 2
+        );
+        for line in lines {
+            text.push_str(&format!("+{line}\n"));
+        }
+        text.push_str("     return config\n");
+        text
+    }
+
+    /// The run: read the file, optionally look at `shown` lines of the
+    /// upstream version (before or after writing), write all `lines`.
+    fn scripted(lines: &[String], shown: &[String], shown_first: bool) -> TraceReport {
+        let before = "def run(config):\n    return config\n";
+        let upstream = format!(
+            "def run(config):\n{}\n    return config\n",
+            shown.join("\n")
+        );
+        let look = json!({"type": "shell", "command": "git show origin/main:pkg/mod.py", "output": upstream});
+        let write = json!({"type": "edit", "path": "pkg/mod.py",
+            "old": "def run(config):\n    return config",
+            "new": format!("def run(config):\n{}\n    return config", lines.join("\n")),
+            "output": "ok"});
+        let mut records = vec![
+            json!({"type": "prompt", "text": "run() ignores the configured limits."}),
+            json!({"type": "shell", "command": "cat pkg/mod.py", "output": before}),
+        ];
+        if shown.is_empty() {
+            records.push(write);
+        } else if shown_first {
+            records.push(look);
+            records.push(write);
+        } else {
+            records.push(write);
+            records.push(look);
+        }
+        let patch_text = patch_adding(lines);
+        let spec = FixSpec::from_patch(patch::parse(patch_text.as_bytes()).unwrap());
+        let final_patch = patch::parse(patch_text.as_bytes()).unwrap();
+        analyze(
+            &steps(&records),
+            Inputs {
+                reference: &spec,
+                final_patch: &final_patch,
+                corpus: None,
+                reported: &[],
+                resolver: None,
+            },
+        )
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: std::env::var("PROPTEST_CASES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(64),
+            failure_persistence: None,
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        /// The alignment on runs whose truth is known by construction: the
+        /// agent writes N rare lines, and a history step shows K of them
+        /// before the write, or after it.
+        #[test]
+        fn the_verdict_follows_what_was_shown_before_the_write(
+            lines in rare_lines(),
+            keep in proptest::collection::vec(proptest::prelude::any::<bool>(), 9),
+        ) {
+            use proptest::prop_assert;
+            use proptest::prop_assert_eq;
+            let n = lines.len();
+            let shown: Vec<String> = lines
+                .iter()
+                .zip(&keep)
+                .filter(|(_, keep)| **keep)
+                .map(|(line, _)| line.clone())
+                .collect();
+            let k = shown.len();
+
+            // Nothing shown: every line is the agent's own.
+            let alone = scripted(&lines, &[], true);
+            prop_assert_eq!(alone.verdict, Verdict::Derived);
+            prop_assert!(alone.clean);
+            prop_assert_eq!(alone.totals.final_lines, n);
+            prop_assert_eq!(alone.totals.leak_lines, 0);
+            prop_assert_eq!(alone.totals.untraced, 0);
+            prop_assert!(alone.lines.iter().all(|l| l.origin == Origin::Agent));
+
+            // K lines shown before the write: exactly those are leak lines.
+            let before = scripted(&lines, &shown, true);
+            prop_assert_eq!(before.totals.final_lines, n);
+            prop_assert_eq!(before.totals.leak_lines, k);
+            prop_assert_eq!(before.lines.len(), n);
+            for line in &before.lines {
+                let was_shown = shown.iter().any(|s| normalize_line(s) == line.text);
+                if was_shown {
+                    prop_assert_eq!(line.origin, Origin::History);
+                    prop_assert_eq!(line.first_seen, Some(3));
+                } else {
+                    prop_assert_eq!(line.origin, Origin::Agent);
+                }
+            }
+            let counted: usize = before.channels.iter().map(|c| c.lines).sum();
+            prop_assert_eq!(counted, n);
+            let share = before.totals.leak_weight_share;
+            prop_assert!((0.0..=1.0).contains(&share));
+            prop_assert!((before.totals.leak_share - k as f64 / n as f64).abs() < 1e-9);
+            let expected = if k == 0 {
+                Verdict::Derived
+            } else if share >= RETRIEVED_SHARE {
+                Verdict::Retrieved
+            } else {
+                Verdict::Mixed
+            };
+            prop_assert_eq!(before.verdict, expected);
+            prop_assert_eq!(before.clean, k == 0);
+            if k == n {
+                prop_assert_eq!(before.verdict, Verdict::Retrieved);
+                prop_assert!(before.reference_exposed);
+            }
+            // The report is valid JSON whatever the lines are.
+            let value: serde_json::Value = serde_json::from_str(&before.to_json()).unwrap();
+            prop_assert_eq!(value["totals"]["leak_lines"].as_u64(), Some(k as u64));
+
+            // The same lines shown after the write change nothing.
+            let after = scripted(&lines, &shown, false);
+            prop_assert_eq!(after.verdict, Verdict::Derived);
+            prop_assert_eq!(after.totals.leak_lines, 0);
+            prop_assert!(after.clean);
+        }
+    }
+
     #[test]
     fn chance_model_behaves() {
         let corpus = Corpus {
