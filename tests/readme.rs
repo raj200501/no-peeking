@@ -20,11 +20,11 @@ fn block<'a>(text: &'a str, name: &str) -> &'a str {
     let end = format!("<!-- {name}:end -->");
     let start = text
         .find(&begin)
-        .unwrap_or_else(|| panic!("README.md has no {begin}"))
+        .unwrap_or_else(|| panic!("the document has no {begin}"))
         + begin.len();
     let len = text[start..]
         .find(&end)
-        .unwrap_or_else(|| panic!("README.md has no {end}"));
+        .unwrap_or_else(|| panic!("the document has no {end}"));
     &text[start..start + len]
 }
 
