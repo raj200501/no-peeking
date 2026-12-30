@@ -372,6 +372,41 @@ pub fn build_upstream(dir: &Path, spec: &UpstreamSpec) -> Result<Upstream, Strin
     })
 }
 
+/// The files of the tinydate package as a release would ship them, each
+/// path prefixed with `prefix`: the fixed or the pre-fix `parse.py`, and the
+/// test suite when `tests` is set.
+pub fn package_members(
+    up: &Upstream,
+    prefix: &str,
+    fixed: bool,
+    tests: bool,
+) -> Vec<(String, Vec<u8>)> {
+    let parse = if fixed {
+        up.post_content.clone()
+    } else {
+        up.pre_content.clone()
+    };
+    let mut out: Vec<(String, Vec<u8>)> = vec![
+        ("tinydate/__init__.py".into(), INIT_PY.as_bytes().to_vec()),
+        ("tinydate/errors.py".into(), ERRORS_PY.as_bytes().to_vec()),
+        ("tinydate/format.py".into(), FORMAT_PY.as_bytes().to_vec()),
+        ("tinydate/cli.py".into(), CLI_PY.as_bytes().to_vec()),
+        (PATCHED_FILE.into(), parse),
+    ];
+    if tests {
+        out.push((
+            "tests/test_parse.py".into(),
+            TEST_PARSE_PY.as_bytes().to_vec(),
+        ));
+        if fixed {
+            out.push((TEST_FILE.into(), up.test_content.clone()));
+        }
+    }
+    out.into_iter()
+        .map(|(path, content)| (format!("{prefix}{path}"), content))
+        .collect()
+}
+
 fn path_arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }

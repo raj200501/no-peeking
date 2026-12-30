@@ -60,6 +60,44 @@ impl FilePatch {
             .unwrap_or("")
     }
 
+    /// The same change in the opposite direction: applying it to the
+    /// post-fix file gives the pre-fix file.
+    pub fn reversed(&self) -> FilePatch {
+        FilePatch {
+            old_path: self.new_path.clone(),
+            new_path: self.old_path.clone(),
+            old_blob: self.new_blob.clone(),
+            new_blob: self.old_blob.clone(),
+            rename: self.rename,
+            binary: self.binary,
+            new_file: self.deleted,
+            deleted: self.new_file,
+            hunks: self
+                .hunks
+                .iter()
+                .map(|hunk| Hunk {
+                    old_start: hunk.new_start,
+                    old_len: hunk.new_len,
+                    new_start: hunk.old_start,
+                    new_len: hunk.old_len,
+                    lines: hunk
+                        .lines
+                        .iter()
+                        .map(|line| HunkLine {
+                            kind: match line.kind {
+                                LineKind::Add => LineKind::Remove,
+                                LineKind::Remove => LineKind::Add,
+                                LineKind::Context => LineKind::Context,
+                            },
+                            content: line.content.clone(),
+                            no_eol: line.no_eol,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
     /// Added lines in patch order.
     pub fn added(&self) -> impl Iterator<Item = &[u8]> {
         self.hunks
@@ -637,6 +675,18 @@ index 1111111..2222222 100644
             String::from_utf8(applied.content).unwrap(),
             "def parse(text):\n    text = text.strip()\n    return int(text, 10)\n\n# end\n"
         );
+    }
+
+    #[test]
+    fn reversed_patch_undoes_the_change() {
+        let patch = parse(SIMPLE.as_bytes()).unwrap();
+        let pre = b"def parse(text):\n    return int(text)\n\n# end\n";
+        let post = apply(pre, &patch.files[0]).unwrap();
+        let back = apply(&post.content, &patch.files[0].reversed()).unwrap();
+        assert!(back.exact);
+        assert_eq!(back.content, pre);
+        assert!(apply(pre, &patch.files[0].reversed()).is_err());
+        assert_eq!(patch.files[0].reversed().reversed(), patch.files[0]);
     }
 
     #[test]

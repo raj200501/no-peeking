@@ -4,8 +4,9 @@ Deterministic answer-leakage auditing for coding benchmarks: finds every place
 the reference fix is reachable inside a task workspace, with evidence a
 reviewer can check by hand.
 
-Status: `audit` with the git channel is implemented and tested. The remaining
-channels, `trace` and `seal` are in progress; see docs/DESIGN.md for the design.
+Status: `audit` is implemented and tested with four channels (git object
+stores, files on disk including package archives, dates, hidden tests).
+`trace` and `seal` are in progress; see docs/DESIGN.md for the design.
 
 ## Build
 

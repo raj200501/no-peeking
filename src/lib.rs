@@ -7,6 +7,7 @@
 //!
 //! See docs/DESIGN.md for the reasoning behind each module.
 
+pub mod archive;
 pub mod audit;
 pub mod bench;
 pub mod cli;
@@ -17,3 +18,4 @@ pub mod normalize;
 pub mod patch;
 pub mod paths;
 pub mod util;
+pub mod views;

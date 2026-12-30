@@ -218,9 +218,13 @@ impl Git {
         }
     }
 
-    /// True when the directory is inside a git repository.
+    /// True when the directory is the top of a work tree (it has its own
+    /// `.git` entry) or, for a store addressed by its git directory, when git
+    /// can open it. A directory that merely sits inside some other
+    /// repository does not count: its parent's history is not its own.
     pub fn is_repo(&self) -> bool {
-        self.run(&["rev-parse", "--git-dir"]).is_ok()
+        (self.bare || self.dir.join(".git").exists())
+            && self.run(&["rev-parse", "--git-dir"]).is_ok()
     }
 
     /// Stream stdout line by line. `input`, when given, is fed to stdin from

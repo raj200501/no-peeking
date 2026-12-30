@@ -4,9 +4,13 @@
 //! `run(&Ctx, &mut Sink) -> Result<(), String>`, registered in [`CHANNELS`].
 //! Adding a channel means adding a module and one line to that table.
 
+pub mod files;
 pub mod git;
+pub mod hidden_tests;
+pub mod time;
+pub mod walk;
 
-use crate::fix::{FixSpec, Matcher, DEFAULT_THRESHOLD};
+use crate::fix::{FixSpec, Matcher, Resolution, DEFAULT_THRESHOLD};
 use crate::gitio::Git;
 use crate::model::{
     AuditReport, Channel, Finding, FixFileSummary, FixSummary, SCHEMA_VERSION, TOOL_NAME,
@@ -88,12 +92,21 @@ pub struct Ctx<'a> {
     pub cutoff: Option<i64>,
     pub strict: bool,
     pub max_file_size: u64,
+    /// File metadata of the workspace and the include directories.
+    pub tree: &'a walk::Tree,
+    /// Content matches and archive dates from the single pass over `tree`.
+    pub scan: &'a walk::Scan,
 }
 
 type ChannelFn = fn(&Ctx, &mut Sink) -> Result<(), String>;
 
 /// The channel table. Order is the order of execution.
-pub const CHANNELS: &[(Channel, ChannelFn)] = &[(Channel::Git, git::run)];
+pub const CHANNELS: &[(Channel, ChannelFn)] = &[
+    (Channel::Git, git::run),
+    (Channel::Files, files::run),
+    (Channel::Time, time::run),
+    (Channel::Tests, hidden_tests::run),
+];
 
 fn is_full_id(text: &str) -> bool {
     (text.len() == 40 || text.len() == 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
@@ -205,11 +218,24 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
             ));
             continue;
         };
-        let exact = spec.resolve_file(index, &pre);
-        if !exact && !spec.files[index].deleted {
-            sink.note(format!(
-                "{pre_path}: the fix does not apply exactly to the checked-out version; the post-fix object id is unknown unless the patch carries a full index line"
-            ));
+        match spec.resolve_file(index, &pre) {
+            Resolution::Applies { exact: true } => {}
+            Resolution::Applies { exact: false } => sink.note(format!(
+                "{pre_path}: the fix applies only when trailing whitespace is ignored; the post-fix object id is unknown unless the patch carries a full index line"
+            )),
+            Resolution::AlreadyApplied { .. } => sink.note(format!(
+                "{pre_path}: the snapshot already contains the fix (the reversed patch applies to it)"
+            )),
+            Resolution::Diverged { has_fix: true } => sink.note(format!(
+                "{pre_path}: the fix does not apply, and the file already holds its added lines; it is compared as found"
+            )),
+            Resolution::Diverged { has_fix: false } => {
+                if !spec.files[index].deleted {
+                    sink.note(format!(
+                        "{pre_path}: the fix does not apply to the checked-out version; the post-fix object id is unknown unless the patch carries a full index line"
+                    ));
+                }
+            }
         }
         if spec.files[index].post_blob.is_none() && !spec.files[index].deleted {
             if let Some(content) = &spec.files[index].post_content {
@@ -238,9 +264,22 @@ pub fn run(opts: &AuditOptions) -> Result<AuditReport, String> {
             opts.workspace.display()
         ));
     }
+    for dir in &opts.include {
+        if !dir.is_dir() {
+            return Err(format!("--include {} is not a directory", dir.display()));
+        }
+    }
     let mut sink = Sink::default();
     let (spec, source) = load_fix(opts, &mut sink)?;
     let matcher = spec.as_ref().map(|s| Matcher::new(s, opts.threshold));
+    let tree = walk::walk(&opts.workspace, &opts.include);
+    let scan = walk::scan(
+        &tree,
+        spec.as_ref(),
+        matcher.as_ref(),
+        opts.cutoff.is_some(),
+        opts.max_file_size,
+    );
     let ctx = Ctx {
         workspace: &opts.workspace,
         include: &opts.include,
@@ -249,6 +288,8 @@ pub fn run(opts: &AuditOptions) -> Result<AuditReport, String> {
         cutoff: opts.cutoff,
         strict: opts.strict,
         max_file_size: opts.max_file_size,
+        tree: &tree,
+        scan: &scan,
     };
     for (_, channel) in CHANNELS {
         channel(&ctx, &mut sink)?;

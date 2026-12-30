@@ -26,23 +26,27 @@ pub fn run_envs(work: &Path, only: Option<&str>) -> Result<Vec<envs::CaseResult>
 pub fn envs_table(results: &[envs::CaseResult]) -> String {
     let mut out = String::new();
     out.push_str(
-        "| case | group | expected | definitive | strong | weak | strongest rule | pass |\n",
+        "| case | what is planted | expected | definitive | strong | weak | strongest rule | findings per channel | as expected |\n",
     );
-    out.push_str("|---|---|---|---:|---:|---:|---|---|\n");
+    out.push_str("|---|---|---|---:|---:|---:|---|---|---|\n");
+    let dash = |text: &str| -> String {
+        if text.is_empty() {
+            "-".to_string()
+        } else {
+            text.to_string()
+        }
+    };
     for r in results {
         out.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             r.name,
-            r.group,
+            r.about,
             r.expect,
             r.definitive,
             r.strong,
             r.weak,
-            if r.top_rule.is_empty() {
-                "-"
-            } else {
-                &r.top_rule
-            },
+            dash(&r.top_rule),
+            dash(&r.channels),
             if r.pass { "yes" } else { "NO" }
         ));
     }

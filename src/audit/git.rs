@@ -19,10 +19,11 @@
 //! scratch store and audited with the same code.
 
 use super::{Ctx, Sink};
-use crate::fix::FileMatch;
+use crate::fix::{FileMatch, MIN_IDENTITY_BYTES};
 use crate::gitio::{Git, Oid};
 use crate::model::{Channel, Evidence, Finding, Strength};
 use crate::util::{format_utc, rel_display, shell_quote, TempDir};
+use crate::views::{self, View};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -36,90 +37,6 @@ pub const PSEUDO_REFS: &[&str] = &[
     "BISECT_HEAD",
     "AUTO_MERGE",
 ];
-
-/// Post-fix files shorter than this are not used as identity targets: an
-/// empty `__init__.py` has the same id in every repository.
-const MIN_TARGET_BYTES: usize = 32;
-
-#[derive(Debug, Default)]
-pub struct Discovery {
-    /// Directories that contain a `.git` entry (directory or file).
-    pub repos: Vec<PathBuf>,
-    /// Git directories of submodules kept under `.git/modules`.
-    pub module_dirs: Vec<PathBuf>,
-    pub bundles: Vec<PathBuf>,
-}
-
-fn is_bundle(path: &Path) -> bool {
-    use std::io::Read;
-    if path.extension().and_then(|e| e.to_str()) != Some("bundle") {
-        return false;
-    }
-    let mut head = [0u8; 16];
-    match std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) {
-        Ok(n) => {
-            head[..n].starts_with(b"# v2 git bundle") || head[..n].starts_with(b"# v3 git bundle")
-        }
-        Err(_) => false,
-    }
-}
-
-fn find_modules(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        if path.join("HEAD").is_file() && path.join("objects").is_dir() {
-            out.push(path.clone());
-            find_modules(&path.join("modules"), out);
-        } else {
-            find_modules(&path, out);
-        }
-    }
-}
-
-/// Find every repository, submodule store and bundle file under `root`.
-/// Symbolic links are not followed.
-pub fn discover(root: &Path) -> Discovery {
-    let mut found = Discovery::default();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if entry.file_name() == ".git" {
-                found.repos.push(dir.clone());
-                if meta.is_dir() {
-                    find_modules(&path.join("modules"), &mut found.module_dirs);
-                    if let Ok(inner) = std::fs::read_dir(&path) {
-                        for item in inner.flatten() {
-                            if is_bundle(&item.path()) {
-                                found.bundles.push(item.path());
-                            }
-                        }
-                    }
-                }
-            } else if meta.is_dir() {
-                stack.push(path);
-            } else if meta.is_file() && is_bundle(&path) {
-                found.bundles.push(path);
-            }
-        }
-    }
-    found.repos.sort();
-    found.module_dirs.sort();
-    found.bundles.sort();
-    found
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -288,6 +205,10 @@ struct Store<'a> {
     display: String,
     /// Prefix of the statistics keys.
     stat: &'static str,
+    /// The workspace's own repository. Only there is the history of HEAD a
+    /// legitimate baseline; in a nested repository, a bare store or a bundle
+    /// every object is foreign to the task snapshot.
+    top: bool,
     /// Run the structural checks of strict mode on this store.
     strict: bool,
 }
@@ -325,7 +246,7 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
             let trivial = sig
                 .post_content
                 .as_ref()
-                .is_some_and(|c| c.len() < MIN_TARGET_BYTES);
+                .is_some_and(|c| c.len() < MIN_IDENTITY_BYTES);
             if trivial {
                 continue;
             }
@@ -342,12 +263,14 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
     }
 
     // 1. Baseline: what the checked-out commit carries.
-    let mut baseline: HashSet<Oid> = HashSet::new();
+    let mut head_objects: HashSet<Oid> = HashSet::new();
     if let Some(head) = &head {
         rev_list(git, &[head], |oid, _| {
-            baseline.insert(oid);
+            head_objects.insert(oid);
         });
     }
+    let nothing: HashSet<Oid> = HashSet::new();
+    let baseline = if store.top { &head_objects } else { &nothing };
 
     // 2. Inventory of everything that physically exists.
     let mut foreign: Vec<(Oid, Kind, u64)> = Vec::new();
@@ -409,7 +332,7 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
     })?;
 
     // 4. Content of foreign blobs against the fix signature.
-    let mut content_hits: Vec<(Oid, FileMatch)> = Vec::new();
+    let mut content_hits: Vec<(Oid, FileMatch, View)> = Vec::new();
     if let Some(matcher) = ctx.matcher.filter(|m| !m.is_empty()) {
         let skip: HashSet<Oid> = id_hits.iter().map(|h| h.0).collect();
         let ids: Vec<Oid> = foreign
@@ -422,8 +345,8 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
         git.cat_batch(ids, ctx.max_file_size, |oid, _, data| {
             scanned += 1;
             bytes += data.len() as u64;
-            for found in matcher.scan(data) {
-                content_hits.push((*oid, found));
+            for (found, view) in views::scan_all(matcher, data) {
+                content_hits.push((*oid, found, view));
             }
         })?;
         sink.stat(&format!("{}.blobs_scanned", store.stat), scanned);
@@ -439,7 +362,7 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
     };
     let locate = |oid: &Oid| -> (Class, String) {
         let path = reach.refs.get(oid).cloned().unwrap_or_default();
-        let class = if baseline.contains(oid) {
+        let class = if head_objects.contains(oid) {
             Class::Head
         } else if reach.refs.contains_key(oid) {
             Class::Refs
@@ -465,6 +388,23 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
         ctx.fix
             .map(|f| f.files[index].path.clone())
             .unwrap_or_default()
+    };
+    // "the post-fix version of X" or "the hidden test file X".
+    let post_name = |index: usize| -> String {
+        let hidden = ctx.fix.is_some_and(|f| f.files[index].is_test);
+        if hidden {
+            format!("the hidden test file {}", file_name(index))
+        } else {
+            format!("the post-fix version of {}", file_name(index))
+        }
+    };
+    let fix_name = |index: usize| -> String {
+        let hidden = ctx.fix.is_some_and(|f| f.files[index].is_test);
+        if hidden {
+            format!("the hidden test file {}", file_name(index))
+        } else {
+            format!("the fix to {}", file_name(index))
+        }
     };
     let prefix = &store.prefix;
     let display = &store.display;
@@ -537,7 +477,10 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
                     strength: Strength::Definitive,
                     location: format!("{prefix}blob {hex}{}, {}", with_path(&path), class.label()),
                     path: None,
-                    message: format!("an object identical to the post-fix version of {file} is in the object store"),
+                    message: format!(
+                        "an object identical to {} is in the object store",
+                        post_name(*index)
+                    ),
                     evidence: Evidence::hash(hex.clone(), Some(&file)),
                     verify: Some(format!("{display} cat-file -p {hex}")),
                 });
@@ -558,7 +501,10 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
             strength: Strength::Strong,
             location: format!("{prefix}blob {hex}{}, {}", with_path(&path), class.label()),
             path: None,
-            message: format!("an object whose id matches the post-fix id prefix of {file} is in the object store"),
+            message: format!(
+                "an object whose id starts with the abbreviated id of {} is in the object store",
+                post_name(*index)
+            ),
             evidence,
             verify: Some(format!("{display} cat-file -p {hex}")),
         });
@@ -566,13 +512,13 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
 
     // Content hits are grouped: a file that keeps the fix through 500 later
     // commits is one finding with a count, not 500 findings.
-    let mut groups: BTreeMap<GroupKey, Vec<(Oid, String, FileMatch)>> = BTreeMap::new();
-    for (oid, found) in content_hits {
+    let mut groups: BTreeMap<GroupKey, Vec<(Oid, String, FileMatch, View)>> = BTreeMap::new();
+    for (oid, found, view) in content_hits {
         let (class, path) = locate(&oid);
         groups
             .entry((found.file, class, found.strength))
             .or_default()
-            .push((oid, path, found));
+            .push((oid, path, found, view));
     }
     for ((index, class, strength), mut hits) in groups {
         hits.sort_by(|a, b| {
@@ -584,11 +530,16 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
         let file = file_name(index);
         let examples: Vec<String> = hits
             .iter()
-            .map(|(oid, path, _)| format!("{}{}", short(oid), with_path(path)))
+            .map(|(oid, path, _, _)| format!("{}{}", short(oid), with_path(path)))
             .collect();
         let first = hits[0].0.hex();
         let mut evidence = Evidence::lines(&hits[0].2, &file);
         evidence.hash = Some(first.clone());
+        if hits[0].3 != View::Plain {
+            if let Some(detail) = evidence.detail.as_mut() {
+                detail.push_str(&format!("; read {}", hits[0].3.describe()));
+            }
+        }
         sink.push(Finding {
             rule: "git.fix-content".into(),
             channel: Channel::Git,
@@ -601,8 +552,9 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
             ),
             path: None,
             message: format!(
-                "{} object(s) contain the added lines of the fix to {file}",
-                hits.len()
+                "{} object(s) contain the added lines of {}",
+                hits.len(),
+                fix_name(index)
             ),
             evidence,
             verify: Some(format!("{display} cat-file -p {first}")),
@@ -684,18 +636,23 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
         if !late_commits.is_empty() {
             late_commits.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
             let newest = late_commits[0];
+            let scope = if store.top {
+                "outside the history of HEAD"
+            } else {
+                "in this store"
+            };
             sink.push(Finding {
                 rule: "git.commit-after-cutoff".into(),
                 channel: Channel::Git,
                 strength: Strength::Weak,
                 location: format!(
-                    "{prefix}{} commit(s) outside the history of HEAD, newest {}",
+                    "{prefix}{} commit(s) {scope}, newest {}",
                     late_commits.len(),
                     newest.0.hex()
                 ),
                 path: None,
                 message: format!(
-                    "{} commit object(s) not reachable from HEAD are dated after the cutoff",
+                    "{} commit object(s) {scope} are dated after the cutoff",
                     late_commits.len()
                 ),
                 evidence: Evidence::date(format!(
@@ -706,7 +663,7 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
                 verify: Some(format!("{display} show -s --format=%cI {}", newest.0.hex())),
             });
         }
-        if let Some(head) = &head {
+        if let Some(head) = head.as_ref().filter(|_| store.top) {
             let time = git
                 .text(&["show", "-s", "--format=%ct", head])
                 .and_then(|t| t.parse::<i64>().ok());
@@ -749,7 +706,7 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
             sink,
             head.as_deref(),
             git_dir.as_deref(),
-            &baseline,
+            baseline,
             &foreign,
         );
     }
@@ -1001,6 +958,7 @@ fn audit_bundle(
             shell_quote(&bundle_arg)
         ),
         stat: "git.bundle",
+        top: false,
         strict: false,
     };
     audit_store(ctx, &store, sink)
@@ -1008,8 +966,8 @@ fn audit_bundle(
 
 /// Entry point of the channel.
 pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
-    let found = discover(ctx.workspace);
-    if found.repos.is_empty() {
+    let found = ctx.tree;
+    if found.repos.is_empty() && found.bare.is_empty() && found.bundles.is_empty() {
         sink.note("no git repository in the workspace: the git channel had nothing to check");
     }
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -1054,24 +1012,50 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
             },
             display: git.display_prefix(),
             stat: "git",
-            strict: ctx.strict,
+            top,
+            strict: ctx.strict && top,
         };
         audit_store(ctx, &store, sink)?;
     }
-    for module in &found.module_dirs {
-        let Ok(canonical) = std::fs::canonicalize(module) else {
+    for bare in &found.bare {
+        let Ok(canonical) = std::fs::canonicalize(bare) else {
             continue;
         };
         if !seen.insert(canonical) {
             continue;
         }
-        let git = Git::git_dir(module);
+        let git = Git::git_dir(bare);
+        if !git.is_repo() {
+            continue;
+        }
+        let rel = rel_display(bare, ctx.workspace);
+        let submodule = bare.components().any(|c| c.as_os_str() == "modules")
+            && bare.components().any(|c| c.as_os_str() == ".git");
+        if !submodule && ctx.strict {
+            sink.push(Finding {
+                rule: "git.nested-repository".into(),
+                channel: Channel::Git,
+                strength: Strength::Weak,
+                location: rel.clone(),
+                path: Some(rel.clone()),
+                message: "a bare git repository is present in the workspace".into(),
+                evidence: Evidence::presence(
+                    "a bare repository is history without a work tree".to_string(),
+                ),
+                verify: Some(format!("{} log --oneline --all -3", git.display_prefix())),
+            });
+        }
         let store = Store {
             git: &git,
-            prefix: format!("submodule store {}: ", rel_display(module, ctx.workspace)),
+            prefix: if submodule {
+                format!("submodule store {rel}: ")
+            } else {
+                format!("bare repository {rel}: ")
+            },
             display: git.display_prefix(),
             stat: "git",
-            strict: ctx.strict,
+            top: false,
+            strict: false,
         };
         audit_store(ctx, &store, sink)?;
     }

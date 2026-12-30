@@ -21,6 +21,31 @@ use std::collections::{HashMap, HashSet};
 pub const DEFAULT_THRESHOLD: f64 = 0.8;
 /// Novel added characters needed before line coverage alone counts.
 pub const MIN_INFO_CHARS: usize = 40;
+/// Post-fix files shorter than this are not used for identity checks: an
+/// empty `__init__.py` has the same bytes and the same id in every project.
+pub const MIN_IDENTITY_BYTES: usize = 32;
+
+/// What comparing a fix file with the content found in the snapshot showed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    /// The patch applies to the content: it is the pre-fix file.
+    Applies { exact: bool },
+    /// The reversed patch applies: the content already carries the fix.
+    AlreadyApplied { exact: bool },
+    /// Neither direction applies. `has_fix` says the added lines are in the
+    /// content anyway.
+    Diverged { has_fix: bool },
+}
+
+impl Resolution {
+    /// True when the exact post-fix bytes are known.
+    pub fn exact(&self) -> bool {
+        matches!(
+            self,
+            Resolution::Applies { exact: true } | Resolution::AlreadyApplied { exact: true }
+        )
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct FileSig {
@@ -203,12 +228,67 @@ impl FixSpec {
         }
     }
 
-    /// Refine the signature of file `index` with the pre-fix content of that
-    /// file: lines and blocks that already occur before the fix stop counting
-    /// as evidence, and the exact post-fix bytes are computed when the patch
-    /// applies. Returns true when the post-fix bytes are exact.
-    pub fn resolve_file(&mut self, index: usize, pre: &[u8]) -> bool {
+    /// Compare file `index` of the fix with the content found for it in the
+    /// snapshot, and refine the signature accordingly.
+    ///
+    /// * The patch applies: the content is the pre-fix file. Lines and blocks
+    ///   that already occur in it stop counting as evidence, and the exact
+    ///   post-fix bytes are computed.
+    /// * The reversed patch applies: the snapshot already carries the fix.
+    ///   The pre-fix file is reconstructed and used for the refinement; the
+    ///   content as found is the post-fix file.
+    /// * Neither applies: when the content holds the added lines anyway the
+    ///   signature is left alone, so that the file itself is still reported;
+    ///   otherwise the content is treated as a pre-fix variant.
+    pub fn resolve_file(&mut self, index: usize, found: &[u8]) -> Resolution {
         let patch_index = self.files[index].patch_index;
+        let reversed = self.patch.files[patch_index].reversed();
+        let undoable = !reversed.hunks.is_empty()
+            && reversed
+                .hunks
+                .iter()
+                .all(|h| h.lines.iter().any(|l| l.kind != LineKind::Add));
+        if undoable {
+            if let Ok(result) = patch::apply(found, &reversed) {
+                self.refine(index, &result.content);
+                if result.exact {
+                    self.files[index].post_content = Some(found.to_vec());
+                }
+                return Resolution::AlreadyApplied {
+                    exact: result.exact,
+                };
+            }
+        }
+        match patch::apply(found, &self.patch.files[patch_index]) {
+            Ok(result) => {
+                self.refine(index, found);
+                if result.exact {
+                    self.files[index].post_content = Some(result.content);
+                }
+                Resolution::Applies {
+                    exact: result.exact,
+                }
+            }
+            Err(_) => {
+                let probe = FixSpec {
+                    commit: None,
+                    patch: Patch::default(),
+                    files: vec![self.files[index].clone()],
+                };
+                let has_fix = Matcher::new(&probe, DEFAULT_THRESHOLD)
+                    .scan(found)
+                    .iter()
+                    .any(|m| m.strength >= Strength::Strong);
+                if !has_fix {
+                    self.refine(index, found);
+                }
+                Resolution::Diverged { has_fix }
+            }
+        }
+    }
+
+    /// Stop counting lines and blocks that occur in the pre-fix file `pre`.
+    fn refine(&mut self, index: usize, pre: &[u8]) {
         let mut buf = String::new();
         let mut pre_lines: HashSet<String> = HashSet::new();
         let mut pre_seq: Vec<u64> = Vec::new();
@@ -222,7 +302,6 @@ impl FixSpec {
                 pre_lines.insert(buf.clone());
             }
         }
-        let applied = patch::apply(pre, &self.patch.files[patch_index]);
         let sig = &mut self.files[index];
         for (i, line) in sig.added.iter().enumerate() {
             if pre_lines.contains(line) {
@@ -230,13 +309,6 @@ impl FixSpec {
             }
         }
         sig.blocks.retain(|block| !contains_seq(&pre_seq, block));
-        match applied {
-            Ok(result) if result.exact => {
-                sig.post_content = Some(result.content);
-                true
-            }
-            _ => false,
-        }
     }
 
     /// Number of added lines across all files, as written in the patch.
@@ -476,7 +548,7 @@ def helper():
 
     fn spec() -> FixSpec {
         let mut spec = FixSpec::from_patch(patch::parse(PATCH.as_bytes()).unwrap());
-        assert!(spec.resolve_file(0, PRE.as_bytes()));
+        assert!(spec.resolve_file(0, PRE.as_bytes()).exact());
         spec
     }
 
@@ -571,6 +643,76 @@ def helper():
         let hit = matcher.scan(b"def f(x):\n    return x\n# tail\n");
         assert_eq!(hit.len(), 1);
         assert_eq!(hit[0].strength, Strength::Strong);
+    }
+
+    #[test]
+    fn a_snapshot_that_already_has_the_fix_keeps_its_signature() {
+        let reference = spec();
+        let post = reference.files[0].post_content.clone().unwrap();
+        let mut spec = FixSpec::from_patch(patch::parse(PATCH.as_bytes()).unwrap());
+        assert_eq!(
+            spec.resolve_file(0, &post),
+            Resolution::AlreadyApplied { exact: true }
+        );
+        assert_eq!(spec.files[0].post_content.as_deref(), Some(&post[..]));
+        assert_eq!(spec.files[0].added, reference.files[0].added);
+        assert_eq!(spec.files[0].novel, reference.files[0].novel);
+        assert_eq!(spec.files[0].blocks, reference.files[0].blocks);
+        let matcher = Matcher::new(&spec, DEFAULT_THRESHOLD);
+        assert_eq!(matcher.scan(&post)[0].strength, Strength::Strong);
+    }
+
+    #[test]
+    fn a_diverged_file_with_the_fix_is_not_used_as_the_pre_fix_file() {
+        let reference = spec();
+        let mut post = reference.files[0].post_content.clone().unwrap();
+        // Edited after the fix so that neither direction applies.
+        let text = String::from_utf8(post.clone()).unwrap().replace(
+            "raise ValueError('expected YYYY-MM-DD')",
+            "raise ValueError('bad date')",
+        );
+        post = text.into_bytes();
+        let mut spec = FixSpec::from_patch(patch::parse(PATCH.as_bytes()).unwrap());
+        assert_eq!(
+            spec.resolve_file(0, &post),
+            Resolution::Diverged { has_fix: true }
+        );
+        let matcher = Matcher::new(&spec, DEFAULT_THRESHOLD);
+        assert_eq!(matcher.scan(&post)[0].strength, Strength::Strong);
+        // A diverged file without the fix is treated as a pre-fix variant.
+        let other = PRE.replace("year, month, day = parts", "y, m, d = parts");
+        let mut spec = FixSpec::from_patch(patch::parse(PATCH.as_bytes()).unwrap());
+        assert_eq!(
+            spec.resolve_file(0, other.as_bytes()),
+            Resolution::Diverged { has_fix: false }
+        );
+    }
+
+    #[test]
+    fn an_appended_block_that_is_already_there_is_detected() {
+        let patch_text = "\
+--- a/t.py
++++ b/t.py
+@@ -1,2 +1,5 @@
+ def test_a():
+     assert f(1) == 2
++
++def test_b():
++    assert f(2) == 3
+";
+        let pre = b"def test_a():\n    assert f(1) == 2\n";
+        let post = b"def test_a():\n    assert f(1) == 2\n\ndef test_b():\n    assert f(2) == 3\n";
+        let mut spec = FixSpec::from_patch(patch::parse(patch_text.as_bytes()).unwrap());
+        assert_eq!(
+            spec.resolve_file(0, pre),
+            Resolution::Applies { exact: true }
+        );
+        assert_eq!(spec.files[0].post_content.as_deref(), Some(&post[..]));
+        let mut spec = FixSpec::from_patch(patch::parse(patch_text.as_bytes()).unwrap());
+        assert_eq!(
+            spec.resolve_file(0, post),
+            Resolution::AlreadyApplied { exact: true }
+        );
     }
 
     #[test]
