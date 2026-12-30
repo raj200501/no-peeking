@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.0 - 2026-12-30
+
+First version. Not tagged; there are no release binaries yet.
+
+* `audit`: four channels (`git`, `files`, `time`, `tests`) over a task
+  workspace, the `--include` directories and linked work trees; findings
+  with channel, location, evidence, strength and a `verify` command; text,
+  JSON and SARIF output; `--strict` for structure-only checks.
+* `trace`: four transcript shapes (native JSONL, chat messages with tool
+  calls, content blocks, action/observation trajectories), command
+  classification with a shell parser, provenance alignment of added lines,
+  a chance-agreement estimate, and the verdicts derived, retrieved and
+  mixed.
+* `seal`: a single-commit copy with the tree of the original `HEAD`, the
+  original history in a bundle, caches and leftovers removed and listed, and
+  a strict audit of the result.
+* `bench`: generated corpora of task environments and transcripts, run time
+  against repository size up to 100,010 objects, and a check on five
+  real repositories; results are committed under `bench/results`.
+* Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`.

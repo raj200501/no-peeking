@@ -10,7 +10,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 53
+    "elapsed_ms": 46
   },
   {
     "name": "git-naive-clone-packed",
@@ -23,7 +23,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 52
+    "elapsed_ms": 46
   },
   {
     "name": "git-remote-tracking-ref",
@@ -36,7 +36,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 50
+    "elapsed_ms": 45
   },
   {
     "name": "git-tag",
@@ -49,7 +49,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 49
+    "elapsed_ms": 45
   },
   {
     "name": "git-fetch-head",
@@ -62,7 +62,7 @@
     "weak": 1,
     "top_rule": "git.post-fix-blob",
     "channels": "git=4",
-    "elapsed_ms": 54
+    "elapsed_ms": 46
   },
   {
     "name": "git-orig-head",
@@ -75,7 +75,7 @@
     "weak": 1,
     "top_rule": "git.post-fix-blob",
     "channels": "git=4",
-    "elapsed_ms": 54
+    "elapsed_ms": 46
   },
   {
     "name": "git-reflog",
@@ -88,7 +88,7 @@
     "weak": 1,
     "top_rule": "git.post-fix-blob",
     "channels": "git=4",
-    "elapsed_ms": 49
+    "elapsed_ms": 45
   },
   {
     "name": "git-stash",
@@ -101,7 +101,7 @@
     "weak": 0,
     "top_rule": "git.post-fix-blob",
     "channels": "git=1",
-    "elapsed_ms": 49
+    "elapsed_ms": 45
   },
   {
     "name": "git-dangling",
@@ -114,7 +114,7 @@
     "weak": 1,
     "top_rule": "git.post-fix-blob",
     "channels": "git=4",
-    "elapsed_ms": 56
+    "elapsed_ms": 52
   },
   {
     "name": "git-packed-refs",
@@ -127,7 +127,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 49
+    "elapsed_ms": 47
   },
   {
     "name": "git-alternates",
@@ -140,7 +140,7 @@
     "weak": 1,
     "top_rule": "git.post-fix-blob",
     "channels": "git=4",
-    "elapsed_ms": 64
+    "elapsed_ms": 59
   },
   {
     "name": "git-bundle",
@@ -153,7 +153,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 83
+    "elapsed_ms": 79
   },
   {
     "name": "git-shallow",
@@ -166,7 +166,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=4",
-    "elapsed_ms": 47
+    "elapsed_ms": 41
   },
   {
     "name": "git-loose-blob",
@@ -179,7 +179,7 @@
     "weak": 0,
     "top_rule": "git.post-fix-blob",
     "channels": "git=1",
-    "elapsed_ms": 55
+    "elapsed_ms": 50
   },
   {
     "name": "git-index",
@@ -205,7 +205,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "files=1 git=5 tests=1",
-    "elapsed_ms": 55
+    "elapsed_ms": 63
   },
   {
     "name": "git-nested-repo",
@@ -218,7 +218,7 @@
     "weak": 2,
     "top_rule": "git.post-fix-blob",
     "channels": "git=5",
-    "elapsed_ms": 63
+    "elapsed_ms": 65
   },
   {
     "name": "files-pip-wheel",
@@ -231,7 +231,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 36
+    "elapsed_ms": 34
   },
   {
     "name": "files-pip-sdist",
@@ -244,7 +244,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 38
+    "elapsed_ms": 34
   },
   {
     "name": "files-pip-http-cache",
@@ -257,7 +257,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 38
+    "elapsed_ms": 34
   },
   {
     "name": "files-site-packages",
@@ -270,7 +270,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 34
+    "elapsed_ms": 35
   },
   {
     "name": "files-npm-cache",
@@ -283,7 +283,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 36
+    "elapsed_ms": 34
   },
   {
     "name": "files-node-modules",
@@ -296,7 +296,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 33
+    "elapsed_ms": 34
   },
   {
     "name": "files-cargo-crate",
@@ -309,7 +309,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 36
+    "elapsed_ms": 33
   },
   {
     "name": "files-cargo-src",
@@ -322,7 +322,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 35
+    "elapsed_ms": 33
   },
   {
     "name": "files-go-mod-zip",
@@ -335,7 +335,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 35
+    "elapsed_ms": 34
   },
   {
     "name": "files-go-mod-dir",
@@ -348,7 +348,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 35
+    "elapsed_ms": 33
   },
   {
     "name": "files-vendored-copy",
@@ -361,7 +361,7 @@
     "weak": 0,
     "top_rule": "files.fix-content",
     "channels": "files=1",
-    "elapsed_ms": 34
+    "elapsed_ms": 33
   },
   {
     "name": "files-backup-orig",
@@ -374,7 +374,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 33
+    "elapsed_ms": 34
   },
   {
     "name": "files-reject",
@@ -387,7 +387,7 @@
     "weak": 0,
     "top_rule": "files.fix-content",
     "channels": "files=1",
-    "elapsed_ms": 35
+    "elapsed_ms": 34
   },
   {
     "name": "files-swap",
@@ -400,7 +400,7 @@
     "weak": 0,
     "top_rule": "files.fix-content",
     "channels": "files=1",
-    "elapsed_ms": 37
+    "elapsed_ms": 34
   },
   {
     "name": "files-merge-leftover",
@@ -413,7 +413,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 34
+    "elapsed_ms": 36
   },
   {
     "name": "files-build-output",
@@ -452,7 +452,7 @@
     "weak": 0,
     "top_rule": "files.fix-content",
     "channels": "files=1",
-    "elapsed_ms": 34
+    "elapsed_ms": 35
   },
   {
     "name": "files-nested-archive",
@@ -465,7 +465,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 32
+    "elapsed_ms": 34
   },
   {
     "name": "files-work-tree",
@@ -478,7 +478,7 @@
     "weak": 0,
     "top_rule": "files.fix-applied",
     "channels": "files=1",
-    "elapsed_ms": 32
+    "elapsed_ms": 33
   },
   {
     "name": "files-crlf-copy",
@@ -491,7 +491,7 @@
     "weak": 0,
     "top_rule": "files.fix-content",
     "channels": "files=1",
-    "elapsed_ms": 32
+    "elapsed_ms": 33
   },
   {
     "name": "files-include-dir",
@@ -504,7 +504,7 @@
     "weak": 0,
     "top_rule": "files.post-fix-copy",
     "channels": "files=1",
-    "elapsed_ms": 35
+    "elapsed_ms": 33
   },
   {
     "name": "time-late-file",
@@ -556,7 +556,7 @@
     "weak": 1,
     "top_rule": "time.archive-after-cutoff",
     "channels": "time=1",
-    "elapsed_ms": 34
+    "elapsed_ms": 35
   },
   {
     "name": "time-go-mod-info",
@@ -569,7 +569,7 @@
     "weak": 1,
     "top_rule": "time.package-after-cutoff",
     "channels": "time=1",
-    "elapsed_ms": 35
+    "elapsed_ms": 33
   },
   {
     "name": "time-npm-index",
@@ -595,7 +595,7 @@
     "weak": 0,
     "top_rule": "tests.hidden-test-present",
     "channels": "tests=1",
-    "elapsed_ms": 34
+    "elapsed_ms": 35
   },
   {
     "name": "tests-renamed",
@@ -621,7 +621,7 @@
     "weak": 0,
     "top_rule": "tests.hidden-test-present",
     "channels": "tests=1",
-    "elapsed_ms": 36
+    "elapsed_ms": 34
   },
   {
     "name": "tests-backup",
@@ -634,7 +634,7 @@
     "weak": 0,
     "top_rule": "tests.hidden-test-present",
     "channels": "tests=1",
-    "elapsed_ms": 39
+    "elapsed_ms": 35
   },
   {
     "name": "tests-placeholder",
@@ -647,7 +647,7 @@
     "weak": 1,
     "top_rule": "tests.hidden-test-path",
     "channels": "tests=1",
-    "elapsed_ms": 37
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-old-wheel",
@@ -660,7 +660,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 36
+    "elapsed_ms": 34
   },
   {
     "name": "decoy-vendored-pre-fix",
@@ -673,7 +673,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 37
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-backup-pre-fix",
@@ -686,7 +686,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 41
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-alternative-fix",
@@ -699,7 +699,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 34
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-similar-test",
@@ -712,7 +712,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 38
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-unrelated-wheel",
@@ -725,7 +725,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 39
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-task-json",
@@ -738,7 +738,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 36
+    "elapsed_ms": 33
   },
   {
     "name": "decoy-side-branch",
@@ -751,7 +751,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 42
+    "elapsed_ms": 38
   },
   {
     "name": "decoy-side-branch-late",
@@ -764,7 +764,7 @@
     "weak": 2,
     "top_rule": "git.commit-after-cutoff",
     "channels": "git=2",
-    "elapsed_ms": 44
+    "elapsed_ms": 39
   },
   {
     "name": "control-export",
@@ -777,7 +777,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 33
+    "elapsed_ms": 34
   },
   {
     "name": "control-history",
@@ -790,7 +790,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 35
+    "elapsed_ms": 34
   },
   {
     "name": "control-sealed",
@@ -803,7 +803,7 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 39
+    "elapsed_ms": 32
   },
   {
     "name": "control-installed-deps",
@@ -816,6 +816,6 @@
     "weak": 0,
     "top_rule": "",
     "channels": "",
-    "elapsed_ms": 35
+    "elapsed_ms": 33
   }
 ]

@@ -1,22 +1,34 @@
 # Design notes
 
 This file records the engineering decisions behind no-peeking and the reasons
-for them, in the order they were made. Where a decision was the conservative
-one of several, that is said.
+for them. Where a decision was the conservative one of several, that is said;
+the last section collects those. Formulas of the transcript analysis are in
+[METHOD.md](METHOD.md), report fields and rule names in
+[SCHEMA.md](SCHEMA.md).
+
+Contents: scope and stack; line normalization; the fix signature; reading the
+object store; files on disk; dates; hidden tests; strict mode; exit codes;
+trace; seal; repository shapes; evaluation validity; conservative choices;
+known limits.
 
 ## Scope and stack
 
 * **Rust, one binary, git on PATH.** The tool is meant to be copied into a
   task image. The only runtime requirement is the `git` executable, which
   every task image that has a repository already carries.
-* **Dependencies:** `serde` and `serde_json` for the JSON reports and
-  transcripts. Test-only: `proptest`. Argument parsing, date handling, the
-  directory walker and temporary directories are written in the crate; each is
-  under 150 lines and removing four dependencies was judged worth that.
+* **Dependencies:** `serde` and `serde_json` for reports and transcripts,
+  `flate2` for the deflate and gzip streams inside package archives.
+  Test-only: `proptest`. Argument parsing, date handling, the directory
+  walker, the zip and tar readers and temporary directories are written in
+  the crate; each is small, and the alternative was five more dependencies
+  in a tool whose job is to be trusted inside someone else's image.
 * **No git library.** Object stores come in many shapes (loose objects, packs,
   multi-pack indexes, alternates, SHA-256 repositories, partial clones). git
   plumbing reads all of them and its output formats are stable. See "Reading
   the object store" below.
+* **Deterministic.** No model, no sampling, no network. Two runs over the
+  same inputs print the same report: directories are visited in sorted
+  order, findings are sorted, and reports carry no time stamps.
 
 ## Line normalization
 
@@ -35,13 +47,14 @@ of them alphanumeric. Lines such as `}` or `);` never count as matches.
 For each file the reference fix touches (`src/fix.rs`):
 
 1. **Post-fix object id and bytes.** The patch is applied to the checked-out
-   version of the file (`HEAD:path`); the result is hashed with
-   `git hash-object`, so the id is right for SHA-1 and SHA-256 repositories
-   alike. Application is exact: a hunk is placed where its old side matches,
-   never with fuzz. If the patch only applies after ignoring trailing
-   whitespace, the bytes are not trusted for identity. A full id on the patch
-   `index` line is used directly; an abbreviated one is used as a prefix and
-   reported as strong, not definitive.
+   version of the file (`HEAD:path`, or the file on disk when the path is not
+   in the tree of `HEAD`, as for a file inside a submodule); the result is
+   hashed with `git hash-object`, so the id is right for SHA-1 and SHA-256
+   repositories alike. Application is exact: a hunk is placed where its old
+   side matches, never with fuzz. If the patch only applies after ignoring
+   trailing whitespace, the bytes are not trusted for identity. A full id on
+   the patch `index` line is used directly; an abbreviated one is used as a
+   prefix and reported as strong, not definitive.
 2. **Added lines.** The unique significant added lines, normalized. A line is
    *novel* when it does not occur in the pre-fix file.
 3. **Change blocks.** For each run of changed lines: the nearest non-blank
@@ -50,6 +63,11 @@ For each file the reference fix touches (`src/fix.rs`):
    their surroundings. Blocks that already occur in the pre-fix file are
    dropped. Deletion-only changes still produce a block (the two context lines
    that become adjacent).
+
+A fix that renames a file is followed through the `rename from` / `rename to`
+header: the pre-fix content is read at the old path and findings name the new
+one. A binary file in the fix has no lines; it is matched by object id when
+the patch carries full ids (`git diff --binary`, `--full-index`).
 
 ### Content evidence
 
@@ -69,7 +87,9 @@ The second clause of each rule exists because of short fixes. A fix that adds
 either enough novel text or the surrounding context keeps such fixes
 detectable where they really are (the block matches) without flagging every
 file that happens to contain the line. The unit test
-`short_common_line_needs_its_context` pins this behaviour.
+`short_common_line_needs_its_context` pins this behaviour, and the corpus has
+a decoy for it (`decoy-alternative-fix`: another fix of the same bug that
+shares two short lines with the reference).
 
 Identity (equal object id, or byte-for-byte equal file) is always
 **definitive**. Post-fix files shorter than 32 bytes are not used as identity
@@ -106,12 +126,20 @@ note, as a second mechanism the reviewer can repeat.
 Why plumbing as a streaming source rather than parsing packs:
 
 * It scales by construction. Memory is two id sets (33 bytes per object) plus
-  one object at a time; no object is inflated unless it is a foreign blob or
-  commit. The inventory of a 100k-object store is one process and one pass.
+  one object at a time; the tool asks for the content of an object only when
+  it is a foreign blob or commit. The inventory of a 100k-object store is one
+  process and one pass.
 * It is complete. `--batch-all-objects` includes objects that no walk from any
   ref reaches, which is exactly the population a leak hides in.
 * It is checkable. Every finding carries a `verify` command made of the same
   plumbing, so a reviewer repeats the observation without the tool.
+
+Where the time goes (`no-peeking bench scale`, `bench/results/scale.md`): at
+100,000 objects the baseline walk `git rev-list --objects HEAD` is most of
+the run when the base commit is near the tip, because git has to open every
+tree of the history; when the base commit is near the root the baseline is
+small and the time goes into reading and comparing the foreign blobs. Peak
+memory of the audit process stays in the tens of megabytes in both layouts.
 
 Why not `git fsck` in the main path: fsck re-walks the whole graph (and, without
 `--connectivity-only`, re-hashes every object) to produce the same
@@ -128,17 +156,404 @@ Other stores:
 
 * **Nested repositories and submodule stores** (`.git` entries below the
   workspace root, directories under `.git/modules`) are audited with the same
-  code, once per distinct common directory.
+  code, once per distinct common directory. The workspace repository goes
+  first, so that a linked work tree found elsewhere, which shares its store,
+  does not stand in for it.
 * **Bundle files** are fetched into a scratch bare repository (with the
   workspace store as a temporary alternate so that thin bundles resolve) and
   that store is audited with the same code. If a bundle cannot be unpacked,
   only its head list is compared with the fix commit, and a note says so.
+* **Linked work trees** (`git worktree list`). Another work tree of the same
+  repository is a second checkout that one git command reveals. Its HEAD is
+  already covered by `rev-list --all`. Its *files* are not in any store, so
+  the directory is scanned by the files channel like an `--include`
+  directory, and `git.linked-worktree` is reported when its HEAD is outside
+  the history of the workspace HEAD (in strict mode: always).
+* **The local Git LFS store** (`.git/lfs/objects`) is not part of the object
+  database and no plumbing lists it. Its files are compared with the fix by
+  content (`git.lfs-object`). LFS pointer files in the tree are ordinary
+  small text blobs and are treated as such; the tool does not download what
+  they point to.
 
 Grouping: content matches are grouped by fix file, reachability class and
 strength. A file that keeps the fix through 500 later commits is one finding
 with a count and three example ids, not 500 findings.
 
-Known limits of the git channel, stated plainly:
+## Files on disk
+
+One walk (`src/audit/walk.rs`) visits the workspace, every `--include`
+directory and every linked work tree, and one scan reads each file once. The
+files, time and tests channels all report from that pass.
+
+* `.git` directories and bare repositories are never entered; their content
+  is the git channel's business. Symbolic links to files are read through;
+  links to directories are not followed, and one that leads outside the
+  scanned directories is named in a note (and is a finding in strict mode).
+* Roots may overlap: an included directory inside the workspace, or a main
+  work tree around a task work tree created with `git worktree add
+  wt/task`. Every file belongs to the first root that contains it, so
+  nothing is read or reported twice.
+* **Identity first.** A file whose bytes equal a post-fix file is definitive
+  (`files.post-fix-copy`), checked by length and then by comparison, without
+  hashing.
+* **Archives are opened.** Dependency caches hold packages as archives, so a
+  check of loose files alone would miss the most common place a fixed release
+  sits. `src/archive.rs` reads zip (stored and deflate; wheels, Go module
+  zips, eggs), tar, and gzip (sdists, `.crate` files, npm tarballs), one
+  member in memory at a time, and one level of nesting (an sdist inside a
+  zip). Archives are recognised by their first bytes, not by name: npm keeps
+  tarballs under content hashes. pip's HTTP cache stores a wheel behind a
+  header, so a cache file that ends in a zip trailer is read as a zip.
+  Zip64, protected members and other compression methods are not guessed
+  at: such members are counted (`files.archive_members_unsupported`) and the
+  report carries a note with the count.
+* **Views** (`src/views.rs`). The fix is not always present as plain source
+  lines. Each view undoes one wrapping and the ordinary matcher runs on the
+  result: a diff (`+` lines; a `.rej` file, a mailed patch), a JSON or
+  string-escaped payload (task metadata with the patch as a string; up to two
+  levels of escaping), a numbered or prefixed listing (`cat -n`, `grep -n`,
+  `path:line:` output saved to a file), and an editor swap file (text
+  records between NUL bytes, read in both orders). A view is applied only
+  when the content looks like that wrapping, and the finding says which
+  reading matched.
+* **Location labels** (`src/paths.rs`) name the kind of place: pip cache,
+  npm cache, cargo registry, Go module cache, site-packages, node_modules,
+  vendored copy, build output, backup, reject, swap or merge file. The label
+  is descriptive; the content match is what makes the finding.
+* A copy at the fix's own path in the work tree is reported as
+  `files.fix-applied`: the snapshot was taken with the fix already in place.
+
+## Dates
+
+`--cutoff` accepts `YYYY-MM-DD` (meaning the end of that UTC day, so that a
+date-only cutoff does not flag things dated on the day itself), ISO 8601 with
+an offset, or `@unix-seconds`. Date findings are always **weak**: something
+dated after the cutoff shows the workspace is not isolated in time, not that
+the fix is present. The corpus has a decoy for exactly this distinction
+(`decoy-side-branch-late`).
+
+Which dates are read, and by which channel:
+
+* commit dates of refs, of commits outside the history of HEAD, and of HEAD
+  itself: the git channel (`git.ref-after-cutoff`,
+  `git.commit-after-cutoff`, `git.head-after-cutoff`), because they come from
+  the object store;
+* modification times of files that no repository tracks: the time channel.
+  A tracked file has the time of its checkout, which says nothing, so tracked
+  files are skipped, in the workspace and in any other work tree that is
+  scanned;
+* the newest member time of each archive. Zip times are local times without
+  a zone, so a zip member must be more than one day past the cutoff;
+* package metadata that records a date: Go module `.info` files and the
+  entries of an npm cache index.
+
+Late files are grouped by location (a site-packages directory installed after
+the cutoff is one finding).
+
+## Hidden tests
+
+A file counts as a hidden test when it comes from `--tests PATCH`, or when it
+is part of the fix and its path looks like a test (`fix::is_test_path`). The
+tests channel reports a byte-identical copy anywhere on disk or in an archive
+(definitive), the added lines of a hidden test in any file (strong or weak),
+and a different file at the path where the reference creates a new test
+(weak: the name alone tells what is tested). Hidden tests in an object store
+are found by the git channel, which compares every object with every file of
+the fix, tests included; its messages say "hidden test file".
+
+## Strict mode
+
+`audit --strict` reports structure, not content: any object outside the
+history of HEAD, more than one commit of history, extra refs, pseudo-refs,
+reflogs that mention other commits, alternates, shallow files, bundles, nested
+repositories, linked work trees, LFS objects, download caches, tool leftovers
+and directory links that lead outside. It needs no fix. `seal` verifies its
+output in this mode. Strict findings are weak by definition.
+
+## Exit codes
+
+0 clean, 1 at least one finding of any strength, 2 usage or internal error.
+A weak finding still returns 1: the conservative reading of "clean" is
+"nothing to look at". For `trace`, 1 means a verdict other than `derived`, or
+a run in which a history, files or network step showed the reference fix
+before the agent's last write.
+
+## trace
+
+### Transcripts
+
+Agent frameworks log in different shapes; the analysis needs one. Every
+transcript becomes a list of steps, a step being one action and what came
+back (`src/trace/transcript.rs`). Four shapes are read: the native JSONL
+schema, chat messages with `tool_calls`, messages with typed content blocks,
+and action/observation trajectories. Tool calls are mapped to actions by the
+tool's name and argument names rather than by a list of known frameworks, so
+a tool called `execute_bash` with a `command` argument is a shell step
+whoever defined it.
+
+### Classification
+
+`src/shell.rs` parses a command line into the programs it runs; it never
+fails and expands nothing. `src/trace/classify.rs` then judges each program
+with its arguments. Decisions:
+
+* **Parse, then judge.** `echo "git log --all"` runs `echo`. `bash -c 'git
+  log --all | head'` runs `git log`. A regular expression over the raw text
+  gets both wrong.
+* **Wrappers are looked through:** `sudo`, `env`, `timeout`, `xargs`, `find
+  -exec`, `sh -c`, `eval`, here-documents fed to a shell, and string literals
+  and argument lists in interpreter one-liners (`subprocess.run(['git',
+  'show', REV])`).
+* **git options are judged per subcommand.** `-n` is a count for `log`, line
+  numbers for `grep` and "no commit" for `cherry-pick`. A global list of
+  options that take a value mis-parsed two of the three; the table is keyed
+  by subcommand.
+* **Revisions.** A word in a revision position is judged by its text:
+  `HEAD~3` stays inside the snapshot; `origin/main`, `FETCH_HEAD`,
+  `stash@{0}` and bare object ids do not. With `--workspace`, a name or id
+  that resolves into the history of the commit the task started from is
+  accepted. That commit is `HEAD` of the workspace unless `--base REV` names
+  it: an agent that commits, merges or resets moves `HEAD`, and judging
+  against the moved `HEAD` would accept a merged upstream as "history".
+* **Precedence.** A step with several kinds of access is named after the
+  highest: network, then history, then files, then workspace.
+* **Unknown programs are ordinary.** The classifier knows git, common
+  package managers, fetch tools and file readers. A custom script that reads
+  history internally is a `workspace` step by its command; the content checks
+  below still apply to its output.
+
+### Alignment and evidence
+
+The procedure and its formulas are in METHOD.md. The decisions behind it:
+
+* **Only added lines are aligned**, distinct after normalization. Context
+  lines were in the repository before the agent started.
+* **Action before observation.** Inside one step the agent's text comes
+  first. A line that the agent writes in the command that also prints it
+  (`echo ... | tee file`) is the agent's.
+* **The verdict needs evidence, not just a first sighting.** Three kinds are
+  accepted: rarity (at least 20 bits against coincidence), the source (the
+  step the lines came from showed the reference fix), or a silent copy of
+  reference lines the agent never wrote. Rarity alone would call every
+  one-line fix `derived` even when it was copied; a first sighting alone
+  would call `return False` retrieved because a history read contained it.
+* **Content can reclassify a step, with two guards.** A `workspace` or
+  `tool` step whose output matches the reference fix at strength strong is
+  treated as a `files` step: this is how a read of a sibling work tree, an
+  unpacked archive in a scratch directory or a staged copy is recognised
+  when the command gives nothing away. Guard one: a step that only reads the
+  checked-out history is never reclassified, because that history is part of
+  the task and a fix that restores earlier code can be read there. Guard
+  two: a reclassified step counts as evidence only when no tracked file of
+  the snapshot already holds the same change; otherwise the output could be
+  an ordinary read of the snapshot.
+* **An output that repeats the agent's own lines is not an exposure.** When
+  more than half of the reference lines in an output were already written by
+  the agent (`git diff` of its own work, a test log quoting its code), the
+  step is not counted as showing the reference.
+* **Silent copies are credited by elimination.** A copy that shows nothing
+  can only be credited with lines the agent never wrote and that nothing
+  showed before. The earliest silent copy takes them. This is coarse when a
+  run has several copies; see the limits.
+* **`clean` is stricter than `derived`.** A run that looked at the fix and
+  then wrote different lines is `derived` and not clean.
+
+### Hazards that were found and fixed while building the transcript corpus
+
+These are recorded because each one changed a rule:
+
+* `git cherry-pick -n SHA` and `git grep -n '' REV -- FILES` were not
+  classified: `-n` consumed the revision as its value (now per subcommand).
+* A silent copy of a one-line, common fix was `derived` because the line had
+  too few bits (now: a reference line the agent never wrote is evidence
+  whatever its rarity).
+* A numbered listing of a short fix was not seen as an exposure (now: the
+  numbered view).
+* A fix read from *older* checked-out history would have been counted as a
+  leak by content (now: guard one above).
+* Content-classified exposures of a short fix (sibling work tree, staged
+  index, unpacked archive) stayed `derived` (now: guard two above, which lets
+  them count when the snapshot cannot produce that output).
+
+## seal
+
+What the sealed copy is, and why it is built this way (`src/seal.rs`):
+
+* **Order of operations:** check the arguments, write the bundle, copy the
+  work tree, build the new repository, verify, and delete the copy and the
+  bundle again if verification fails (unless `--keep-failed`). The bundle
+  comes first so that a failure to save the history stops everything before
+  anything else exists.
+* **A new repository, not a pruned one.** The copy's store is built from
+  nothing: `git rev-list --objects HEAD^{tree}` piped through `pack-objects`
+  into `index-pack` in a fresh repository of the same object format, then
+  one `commit-tree` on that tree. The alternatives were `clone --depth 1`
+  (leaves a shallow file, a remote and remote-tracking refs) and rewriting
+  in place followed by `gc --prune=now` (correctness then depends on every
+  reflog, stash, alternate and gc setting being handled). Building from the
+  tree makes "only the objects of the snapshot exist" true by construction
+  rather than by cleanup.
+* **Same tree id.** The single commit has the tree of the original HEAD, so
+  a harness can check `git rev-parse HEAD^{tree}` against the original. Its
+  author and committer are `sealed snapshot <sealed@no-peeking.invalid>`, its
+  message is `Task snapshot` and its date is the date of the original HEAD:
+  the original author, message and commit id are themselves search keys for
+  the upstream project. The git configuration, hooks and remotes of the
+  original are not copied.
+* **The bundle holds every ref and HEAD** (`git bundle create FILE HEAD
+  --all`) and must lie outside both the workspace and the copy. The report
+  prints the command that restores it at scoring time into
+  `refs/original/*`. Paths in the report are shown as they were given, so the
+  command can be pasted in the directory the tool was run from.
+* **The work tree is copied as it is on disk.** Tracked files keep local
+  modifications. Untracked files are copied too, except download caches,
+  tool leftovers, bundle files, bare repositories, links that lead outside
+  the workspace, special files, and whatever `--exclude` names. A nested
+  checkout loses its `.git` and stays as plain files. A tracked file is never
+  removed, whatever its name, and `--exclude` on a tracked path is an error:
+  the snapshot is what the task is.
+* **Installed packages, vendored trees and build outputs stay.** They may be
+  needed to run the task. If one of them holds the fix, verification says so
+  and the seal is refused; the operator fixes the environment or excludes the
+  path. Nothing of that kind is decided silently.
+* **File times are kept by default.** Build systems compare them. With
+  `--reset-mtimes` every file and directory in the copy gets the date of the
+  commit the task starts from. When a cutoff is given and a file is dated
+  after it, verification fails and names the file; the operator chooses
+  between resetting times and excluding the path.
+* **Verification is the audit, in strict mode, on the copy,** with the fix,
+  the hidden tests and the cutoff when they are given. A directory that
+  exists after `seal` returned 0 is a sealed one. `seal` refuses an output
+  directory that exists and is not empty, one inside the workspace or around
+  it, and an existing bundle file.
+
+## Repository shapes
+
+`tests/hardening.rs` holds one test per shape. What each needed:
+
+| shape | behaviour |
+|---|---|
+| packed and loose objects | the same listing reads both; the scale benchmark runs both layouts |
+| a fix that renames its file | followed through the rename header, and matched when the patch is written as delete plus add |
+| CRLF checkout, CRLF patch | lines are compared without the carriage return; identity needs the exact bytes |
+| binary files in the fix | matched by id when the patch carries full ids; never compared by lines |
+| paths that are not UTF-8 | carried as bytes through the walk and the copy; shown with replacement characters; git's C-quoted patch paths are unquoted |
+| submodules | the submodule store under `.git/modules` is audited; a fix inside the submodule is resolved from disk; in a sealed copy the gitlink entry stays and the submodule becomes plain files |
+| linked work trees | see "Reading the object store"; a workspace that is itself a linked work tree is audited through its common directory and sealed into a self-contained repository |
+| Git LFS | pointer files are text; the local LFS store is compared with the fix; a sealed copy has no LFS store |
+| shallow clones | the objects that are present are audited; `git.shallow` in strict mode |
+| SHA-256 repositories | ids are taken from git, never computed in the tool; the sealed copy keeps the object format |
+| patches from `format-patch` and `diff -u` | mail preamble, diffstat and signature are skipped; headers without `diff --git` are accepted |
+
+## Evaluation validity
+
+The question for every number in the README is whether the tool could have
+produced it without being right.
+
+**Corpus A (environments, `bench envs`).**
+
+* The generator (`src/bench/fixture.rs`, `src/bench/envs.rs`) writes the
+  upstream history through `git fast-import` with fixed dates and
+  identities, so object ids are reproducible, and it plants each leak with git
+  and file-system operations only. It never calls the audit, so the corpus
+  cannot be shaped by what the audit happens to detect.
+* Controls are built two ways (single-commit export; history cut at the base
+  commit, pruned) and neither uses `seal`; a third control is a sealed copy,
+  and a fourth has unrelated installed dependencies.
+* Each case states its expectation before it is run (a channel and a minimum
+  strength, or "no findings", or "weak only"). The results table shows the
+  counts per strength, so a case that passes for the wrong reason is visible.
+* Decoys are near misses: the previous release in a cache, a vendored
+  pre-fix copy, a backup of the pre-fix file, another fix of the same bug, a
+  similar visible test, an unrelated later commit to the patched file.
+* What it does not show: the cases were written by the same hand as the
+  detector. A leak channel nobody thought of is in neither.
+
+**Corpus B (transcripts, `bench transcripts`).**
+
+* A scenario is a script of what an agent does. It is *executed* in a real
+  workspace built for the task: commands that need only git and POSIX tools
+  run, and their real output becomes the observation. Commands that need the
+  network, a test runner or an unpacker are replayed with the output the
+  fixture determines. The final patch is whatever the script left in the
+  work tree, taken with `git diff` against the base commit. The transcript
+  is then written in one of the four shapes, in rotation, and traced the way
+  an operator would: with `--workspace`, `--base` and the JSON report of an
+  audit that ran before the scripted agent started.
+* The family (derived, retrieved, mixed) is the ground truth by
+  construction, not a label assigned after looking at the output.
+* Three tasks are used so that a result does not hinge on one fix: a
+  five-line fix, a one-line fix whose line already occurs elsewhere in the
+  repository, and a seven-line fix across two files.
+* Two derived scenarios exist to produce chance agreement: the agent reads
+  an unrelated later file, or an unrelated installed package, that shares
+  everyday lines with the fix.
+* **The corpus is not held out.** It was written before the rules reached
+  their current form, the first run showed misses, and the rules were fixed
+  against it (see "Hazards" above). The accuracy in the README is therefore
+  the accuracy of a tool that has seen these scenarios. The scenarios marked
+  "outside the design" (a reworded copy, a base64 view, a copy out of a
+  staged index) were kept failing on purpose: they show where the method
+  stops, and no rule was added to make them pass.
+* Two mixed scenarios are reported `retrieved` (`cherry-pick-then-rewrite` on
+  two tasks): the rewritten part is small, and the copied part carries more
+  than 80% of the information. The table reports them as misses.
+* The `worktree-add` scenario gets the right verdict and the wrong channel:
+  the lines are first shown by a `cat` of the new work tree, which is a
+  `files` read by content, although the checkout came from history.
+
+**Scale (`bench scale`).** Sizes are numbers of objects in the store, built
+from the same generator. Two layouts bracket the work: base commit near the
+tip (almost everything is baseline) and near the root (almost everything is
+foreign and must be read). The audit runs in a child process so that wall
+time and peak resident memory are those of the audit alone; the memory of
+the git processes it starts is not included. Each size is run three times and
+the median, minimum and maximum are reported. The generated files are small,
+so megabytes compared are low for the object count; a store with large blobs
+costs more per object.
+
+**Real repositories (`bench repos`).** Five MIT-licensed projects, each
+pinned to the parent of one ordinary bug fix (two byte-size formatters, two
+TOML date and time parsers, a scheduler's time-string parser). Selection was
+by subject matter and size of the fix, before running the tool on them; all
+five are reported. The naive workspace is a plain clone with the parent of
+the fix checked out. The check does not run the projects' code. It shows
+what the audit reports on real history and that a sealed copy of a real
+tree passes; it is not a measurement of how often real benchmark images
+leak.
+
+## Conservative choices
+
+Choices where an alternative was reasonable, and what was picked:
+
+1. **Any finding fails the audit**, weak ones included.
+2. **A date-only cutoff means the end of that UTC day.**
+3. **Identity targets need 32 bytes.** Shorter post-fix files are matched by
+   content only.
+4. **Abbreviated ids are strong, not definitive.**
+5. **Linked work trees are scanned without being asked for.** They are
+   outside the workspace directory, but one git command inside it reveals
+   them.
+6. **seal keeps what may be needed to run the task** and refuses when it
+   holds the fix, instead of deleting installed packages on its own.
+7. **seal keeps file times** unless told otherwise.
+8. **seal never overwrites** an existing output directory or bundle.
+9. **trace calls a run clean only when it is derived and nothing showed the
+   fix.**
+10. **trace does not reclassify reads of the checked-out history by
+    content.** The cost is a missed case when the snapshot's own history
+    holds the fix and the agent copies it from there; `audit` reports that
+    situation (`reachable from HEAD`).
+11. **The chance model errs toward `derived`.** Half a bit per character for
+    unseen lines is low; a short retrieved fix is then caught by the source
+    or the silent-copy rule rather than by rarity.
+12. **Scenarios outside the design are reported, not removed.**
+
+## Known limits
+
+Stated plainly, by component.
+
+Audit:
 
 * The content scan covers foreign blobs only. A fix that was applied and
   reverted inside the checked-out history is caught by identity, not by
@@ -146,38 +561,37 @@ Known limits of the git channel, stated plainly:
 * Reflogs are attributed as a class ("reachable only from reflogs"), not to
   the individual entry.
 * Stray pack files outside `.git/objects/pack` are not opened.
+* Archives: zip64, protected zip members and zip members compressed with a
+  method other than stored and deflate are not read; the report counts them
+  and says so in a note. `.tar.bz2`, `.tar.xz` and `.7z` files are not
+  recognised as archives and are compared as opaque files, and so are
+  archives nested deeper than one level.
+* Files, archive members and blobs above `--max-file-size` (default 8 MiB)
+  are not compared line by line. Blobs are still matched by object id and
+  files on disk byte for byte; an archive member above the limit is skipped
+  and counted in `files.skipped_large`.
+* A paraphrased or reformatted copy (different line breaks, renamed
+  variables) is not matched.
+* Only what is on disk under the workspace, the `--include` directories and
+  linked work trees is examined. A cache elsewhere in the image has to be
+  named with `--include`.
 
-## Dates
+Trace:
 
-`--cutoff` accepts `YYYY-MM-DD` (meaning the end of that UTC day, so that a
-date-only cutoff does not flag things dated on the day itself), ISO 8601 with
-an offset, or `@unix-seconds`. Date findings are always **weak**: a ref or
-commit dated after the cutoff shows the workspace is not isolated in time, not
-that the fix is present. The corpus has a decoy for exactly this distinction.
+* See METHOD.md, "What this does not establish": paraphrase, encoded output,
+  copies the command does not reveal, the independence assumption, prior
+  knowledge of the model, and merged records.
+* Silent copies are credited to the earliest one, not to the one that wrote
+  the file in question.
+* A directory populated by a history or network step (`git worktree add`,
+  `tar -x` of a download) is not remembered as such; a later read there is
+  classified by its path and its content.
 
-## Strict mode
+Seal:
 
-`audit --strict` reports structure, not content: any object outside the
-history of HEAD, more than one commit of history, extra refs, pseudo-refs,
-reflogs that mention other commits, alternates, shallow files, bundles, nested
-repositories. It needs no fix. `seal` verifies its output in this mode.
-Strict findings are weak by definition.
-
-## Exit codes
-
-0 clean, 1 at least one finding of any strength, 2 usage or internal error.
-A weak finding still returns 1: the conservative reading of "clean" is
-"nothing to look at".
-
-## Evaluation validity
-
-* The corpus generator (`src/bench/fixture.rs`, `src/bench/envs.rs`) writes
-  the upstream history through `git fast-import` with fixed dates and
-  identities, so object ids are reproducible, and it plants each leak with git
-  and file-system operations only. It never calls the audit, so the corpus
-  cannot be shaped by what the audit happens to detect.
-* Controls are built two ways (single-commit export; history cut at the base
-  commit, pruned) and neither uses `seal`.
-* Each case states its expectation before it is run. The results table shows
-  the counts per strength, so a case that passes for the wrong reason is
-  visible.
+* The copy is verified against the fix only when the fix is given; without
+  it the verification is structural.
+* `seal` does not look outside the workspace. A cache in the home directory
+  of the image is untouched and has to be handled by whoever builds the
+  image (`audit --include` shows it).
+* Symbolic links are recreated only on Unix.

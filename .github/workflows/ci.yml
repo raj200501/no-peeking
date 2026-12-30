@@ -40,3 +40,21 @@ jobs:
 
       - name: Offline demo
         run: sh examples/demo.sh
+
+      - name: Build with the oldest supported toolchain
+        run: |
+          rustup toolchain install 1.75.0 --profile minimal
+          cargo +1.75.0 build --release --locked --target-dir target/msrv
+
+      - name: Build the static binary and run the demo with it
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+          NO_PEEKING=target/x86_64-unknown-linux-musl/release/no-peeking sh examples/demo.sh target/demo-static
+
+      - name: Keep the static binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: no-peeking-x86_64-unknown-linux-musl
+          path: target/x86_64-unknown-linux-musl/release/no-peeking
+          if-no-files-found: error

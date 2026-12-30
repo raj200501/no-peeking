@@ -1,0 +1,45 @@
+# Contributing
+
+## Checks
+
+Run these before sending a change. CI runs the same commands.
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build --release
+target/release/no-peeking bench envs
+target/release/no-peeking bench transcripts
+target/release/no-peeking bench scale --sizes 1000 --runs 1
+sh examples/demo.sh
+```
+
+git must be on `PATH`. Nothing above needs the network; `bench repos` does.
+
+## Ground rules
+
+* A bug fix starts with a test that fails without it. A new rule comes with a
+  planted case and a near-miss decoy in `src/bench/envs.rs`, or a scenario in
+  `src/bench/transcripts.rs`.
+* A finding must be checkable by hand: it names a location, quotes its
+  evidence and carries a `verify` command made of plain git and shell.
+* No number goes into the README unless a command in the repository prints
+  it. When behaviour changes, regenerate `bench/results` with the commands in
+  the README and update the quoted tables; `tests/readme.rs` compares the
+  two.
+* Rule ids, report fields and exit codes are documented in `docs/SCHEMA.md`.
+  Changing one means changing the schema version there.
+* Fixtures and examples are ordinary bug fixes in ordinary software: parsers,
+  formatters, date handling, command line tools.
+* Wording: *answer leakage* and *answer retrieval*; behaviour is described
+  neutrally ("the agent read", "the agent copied").
+* Keep dependencies few. A new one needs a reason in `docs/DESIGN.md`.
+* When something does not work as hoped, say so in the docs. The limits
+  sections of `docs/DESIGN.md` and `docs/METHOD.md` are part of the product.
+
+## Where things go
+
+The README has a section on adding a channel or a transcript adapter and a
+map of the source tree. Decisions and their reasons belong in
+`docs/DESIGN.md`.
