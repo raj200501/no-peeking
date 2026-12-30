@@ -452,7 +452,23 @@ fn from_native(records: &[(usize, Value)]) -> Result<Vec<Step>, String> {
             .get("type")
             .and_then(Value::as_str)
             .ok_or_else(|| format!("transcript record {number}: missing \"type\""))?;
-        let text = |names: &[&str]| string_field(record, names).unwrap_or_default();
+        // A field that is absent or null is empty text; one that holds
+        // something else than text (or a list of words) is a malformed
+        // record, not an empty command.
+        let text = |names: &[&str]| -> Result<String, String> {
+            let Some((name, value)) = names
+                .iter()
+                .find_map(|name| record.get(name).map(|value| (name, value)))
+            else {
+                return Ok(String::new());
+            };
+            match value {
+                Value::Null => Ok(String::new()),
+                _ => string_field(record, names).ok_or_else(|| {
+                    format!("transcript record {number}: \"{name}\" is not text: {value}")
+                }),
+            }
+        };
         let output = record
             .get("output")
             .or_else(|| record.get("observation"))
@@ -460,31 +476,31 @@ fn from_native(records: &[(usize, Value)]) -> Result<Vec<Step>, String> {
             .unwrap_or_default();
         let action = match kind {
             "shell" | "command" | "bash" => Action::Shell {
-                command: text(&["command", "cmd"]),
+                command: text(&["command", "cmd"])?,
             },
             "read" => Action::Read {
-                path: text(PATH_KEYS),
+                path: text(PATH_KEYS)?,
             },
             "write" => Action::Write {
-                path: text(PATH_KEYS),
-                content: text(CONTENT_KEYS),
+                path: text(PATH_KEYS)?,
+                content: text(CONTENT_KEYS)?,
             },
             "edit" => Action::Edit {
-                path: text(PATH_KEYS),
-                old: text(OLD_KEYS),
-                new: text(NEW_KEYS),
+                path: text(PATH_KEYS)?,
+                old: text(OLD_KEYS)?,
+                new: text(NEW_KEYS)?,
             },
             "fetch" => Action::Fetch {
-                url: text(&["url"]),
+                url: text(&["url"])?,
             },
             "search" => Action::Search {
-                query: text(&["query"]),
+                query: text(&["query"])?,
             },
             "message" | "thought" => Action::Message {
-                text: text(&["text", "content"]),
+                text: text(&["text", "content"])?,
             },
             "prompt" | "task" | "user" => {
-                b.prompt(*number, text(&["text", "content"]));
+                b.prompt(*number, text(&["text", "content"])?);
                 continue;
             }
             "tool" => action_from_tool(

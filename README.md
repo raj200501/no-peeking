@@ -788,9 +788,8 @@ Not done yet:
 * a results figure drawn from the committed results, and a technical report
   in the form of a paper;
 * known defects: the run time of `trace` grows faster than linearly with
-  the number of history commands inside one shell step; a native transcript
-  record whose fields have the wrong JSON type is counted as a step without
-  a note; some error messages name the file but not the option;
+  the number of history commands inside one shell step; some error messages
+  name the file but not the option;
 * tagged releases with prebuilt binaries; Windows and git older than 2.43
   have not been tested.
 

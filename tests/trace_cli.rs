@@ -483,3 +483,43 @@ fn a_byte_order_mark_is_not_part_of_the_transcript() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_native_record_with_a_field_of_the_wrong_type_is_an_input_error() {
+    let case = case("it-trace-types");
+    for (record, name) in [
+        (
+            json!({"type": "shell", "command": 42, "output": "x"}),
+            "command",
+        ),
+        (json!({"type": "read", "path": {"a": 1}}), "path"),
+        (json!({"type": "search", "query": true}), "query"),
+        (json!({"type": "message", "text": [1, 2]}), "text"),
+    ] {
+        let file = case.dir.join("typed.jsonl");
+        std::fs::write(&file, format!("{record}\n")).unwrap();
+        let (code, _, stderr) = trace(&case, &file, &["--transcript-format", "native"]);
+        assert_eq!(code, 2, "{record}: {stderr}");
+        assert!(
+            stderr.contains("typed.jsonl")
+                && stderr.contains("record 1")
+                && stderr.contains(&format!("\"{name}\"")),
+            "{record}: {stderr}"
+        );
+    }
+    // A list of words is a command, and a field that is absent or null is
+    // empty text, as before.
+    let file = case.dir.join("words.jsonl");
+    std::fs::write(
+        &file,
+        format!(
+            "{}\n{}\n",
+            json!({"type": "shell", "command": ["ls", "-l"], "output": "x"}),
+            json!({"type": "message", "text": null})
+        ),
+    )
+    .unwrap();
+    let (code, report, stderr) = trace(&case, &file, &["--transcript-format", "native"]);
+    assert_ne!(code, 2, "{stderr}");
+    assert_eq!(report["transcript"]["steps"], 2, "{report}");
+}
