@@ -938,3 +938,25 @@ fn an_id_that_is_not_a_commit_is_refused_as_the_fix_commit() {
     let report = run("0123456789abcdef0123456789abcdef01234567").unwrap();
     assert!(report.clean, "{:?}", report.findings);
 }
+
+#[test]
+fn a_repository_git_cannot_open_is_not_called_clean() {
+    let tmp = TempDir::new("unopenable").unwrap();
+    let (up, base, fixed) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let ws = naive(tmp.path(), &up, &base);
+    let fix = diff(&up, tmp.path(), "fix.patch", &[&base, &fixed]);
+    assert!(!audit_with(&ws, &fix).clean);
+
+    // The objects are still on disk, but git no longer opens the directory:
+    // the history was not examined, so there is no verdict.
+    std::fs::write(ws.join(".git/HEAD"), "garbage\n").unwrap();
+    let mut opts = AuditOptions::new(&ws);
+    opts.fix_patch = Some(fix.clone());
+    let error = audit::run(&opts).expect_err("the store was not examined");
+    assert!(
+        error.contains(".git") && error.contains("cannot open"),
+        "{error}"
+    );
+}

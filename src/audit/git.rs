@@ -1274,11 +1274,12 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
     for repo in repos {
         let git = Git::new(repo);
         let Some(common) = common_dir(&git) else {
-            sink.note(format!(
-                "{}: has a .git entry but git cannot open it",
-                rel_display(repo, ctx.workspace)
+            // Objects may still be on disk there. What was not examined
+            // cannot be called clean, so this is an error and not a note.
+            return Err(format!(
+                "{}: has a .git entry but git cannot open it, so its history cannot be examined; repair or remove it",
+                repo.display()
             ));
-            continue;
         };
         if !seen.insert(common.clone()) {
             continue;
