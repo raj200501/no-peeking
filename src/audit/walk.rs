@@ -134,9 +134,18 @@ pub fn walk(workspace: &Path, include: &[PathBuf]) -> Tree {
         .collect();
     let canonical_roots: Vec<PathBuf> = roots
         .iter()
-        .filter_map(|r| fs::canonicalize(r).ok())
+        .map(|r| fs::canonicalize(r).unwrap_or_else(|_| r.clone()))
         .collect();
     for (root_index, root) in roots.iter().enumerate() {
+        // Roots may overlap (an included directory inside the workspace, a
+        // main work tree around it). Every file belongs to the first root
+        // that contains it, so nothing is visited or reported twice.
+        let covered = canonical_roots[..root_index]
+            .iter()
+            .any(|earlier| canonical_roots[root_index].starts_with(earlier));
+        if covered {
+            continue;
+        }
         let mut stack: Vec<(PathBuf, Vec<u8>, String)> =
             vec![(root.clone(), Vec::new(), String::new())];
         while let Some((dir, rel_bytes, rel)) = stack.pop() {
@@ -200,6 +209,15 @@ pub fn walk(workspace: &Path, include: &[PathBuf]) -> Tree {
                         _ => continue,
                     }
                 } else if file_type.is_dir() {
+                    // A directory that is an earlier root was walked as
+                    // that root and is not walked a second time from here.
+                    let earlier_root = root_index > 0
+                        && fs::canonicalize(&path).is_ok_and(|resolved| {
+                            canonical_roots[..root_index].contains(&resolved)
+                        });
+                    if earlier_root {
+                        continue;
+                    }
                     if is_bare_repo(&path) {
                         tree.bare.push(path);
                     } else {
@@ -517,6 +535,33 @@ mod tests {
         let path = root.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn overlapping_roots_visit_every_file_once() {
+        let tmp = TempDir::new("walk-overlap").unwrap();
+        let outer = tmp.path().join("outer");
+        let ws = outer.join("ws");
+        let inner = ws.join("cache");
+        put(&outer, "top.txt", b"top\n");
+        put(&ws, "lib/core.py", PRE.as_bytes());
+        put(&inner, "pkg/core.py", PRE.as_bytes());
+        // The workspace, a directory around it and a directory inside it.
+        let tree = walk(&ws, &[outer.clone(), inner.clone()]);
+        let seen: Vec<(usize, &str)> = tree
+            .entries
+            .iter()
+            .map(|e| (e.root, e.rel.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [(0, "cache/pkg/core.py"), (0, "lib/core.py"), (1, "top.txt")]
+        );
+        // Files of the workspace keep their relative names.
+        assert_eq!(tree.entries[0].display, "cache/pkg/core.py");
+        // The same directory named twice is walked once.
+        let tree = walk(&ws, &[ws.clone(), outer.join(".").join("ws")]);
+        assert_eq!(tree.entries.len(), 2);
     }
 
     #[test]

@@ -475,6 +475,53 @@ fn linked_work_trees_share_one_store() {
 }
 
 #[test]
+fn a_work_tree_inside_the_main_work_tree_is_not_scanned_twice() {
+    let tmp = TempDir::new("hard-inner-worktree").unwrap();
+    let (up, base, fixed) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let patch = diff(&up, tmp.path(), "fix.patch", &[&base, &fixed]);
+    // `git worktree add wt/task`: the task lives inside the main work tree.
+    let task = up.join("wt").join("task");
+    git(
+        &up,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &task.to_string_lossy(),
+            &base,
+        ],
+    );
+    write(&task, "notes/durations.txt", POST.as_bytes());
+    let report = audit_with(&task, &patch);
+    let notes: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.location.contains("notes/durations.txt"))
+        .map(|f| f.location.as_str())
+        .collect();
+    assert_eq!(notes, ["notes/durations.txt"], "{}", report.to_text());
+    // The main work tree has the fixed file checked out; that copy is found.
+    assert!(
+        report.findings.iter().any(|f| f.channel == Channel::Files
+            && f.strength == Strength::Definitive
+            && f.location.ends_with("upstream/lib/duration.py")),
+        "{}",
+        report.to_text()
+    );
+    assert!(
+        report
+            .findings
+            .iter()
+            .any(|f| f.rule == "git.linked-worktree"),
+        "{}",
+        report.to_text()
+    );
+}
+
+#[test]
 fn lfs_pointers_are_text_and_local_lfs_objects_are_compared() {
     let tmp = TempDir::new("hard-lfs").unwrap();
     let pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\nsize 12345\n";

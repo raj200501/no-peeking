@@ -977,8 +977,13 @@ pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
     if !git.is_repo() {
         return Vec::new();
     }
-    let Ok(listing) = git.run(&["worktree", "list", "--porcelain", "-z"]) else {
-        return Vec::new();
+    // `-z` needs git 2.36; older versions separate the fields by newlines.
+    let (listing, separator) = match git.run(&["worktree", "list", "--porcelain", "-z"]) {
+        Ok(listing) => (listing, 0u8),
+        Err(_) => match git.run(&["worktree", "list", "--porcelain"]) {
+            Ok(listing) => (listing, b'\n'),
+            Err(_) => return Vec::new(),
+        },
     };
     let own = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     let mut out: Vec<LinkedWorktree> = Vec::new();
@@ -996,7 +1001,7 @@ pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
         }
         *bare = false;
     };
-    for field in listing.split(|b| *b == 0) {
+    for field in listing.split(|b| *b == separator) {
         let text = String::from_utf8_lossy(field);
         if let Some(path) = text.strip_prefix("worktree ") {
             flush(&mut current, &mut bare);
