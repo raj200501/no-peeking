@@ -791,11 +791,12 @@ Not done yet:
   `GIT_DIR` is not taken for the task's own history;
 * decoding base64 and hex in observations;
 * zip64, bzip2 and xz archives;
-* a results figure drawn from the committed results, and a technical report
-  in the form of a paper;
+* a technical report in the form of a paper;
+* a test for every documented option of every command;
 * known defects: the run time of `trace` grows faster than linearly with
   the number of history commands inside one shell step; some error messages
-  name the file but not the option;
+  name the file but not the option; `bench` accepts options that the
+  sub-command does not use;
 * tagged releases with prebuilt binaries; Windows and git older than 2.43
   have not been tested.
 

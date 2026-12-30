@@ -26,10 +26,15 @@ First version. Not tagged; there are no release binaries yet.
   calendar does not have, an object that is not a commit as `--fix-commit`,
   a repository git cannot open, patch paths that leave the workspace, patch
   entries without a content change, a `--tests` or `--final-patch` file
-  that is not a patch and an unknown `bench --only` name are refused with a
-  message and exit status 2; `--help` after a command prints the usage, a
-  transcript with a byte order mark is read, and a reader that closes the
-  pipe is not an error. The choices are listed in `docs/DESIGN.md`.
+  that is not a patch, a native transcript record with a field of the wrong
+  type and an unknown `bench --only` name are refused with a message and
+  exit status 2; `--help` after a command prints the usage, a transcript
+  with a byte order mark is read, `bench envs` runs again in the work
+  directory of an earlier run, and a reader that closes the pipe is not an
+  error. The choices are listed in `docs/DESIGN.md`.
+* `bench figure` draws `bench/results/verdicts.svg` from the committed
+  result files; `tests/figure.rs` fails when the figure is not what the
+  command draws.
 * Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`.
 * Checks: `scripts/property-sweep.sh` runs the property tests over a range
   of seeds, and `tests/docs.rs` checks the links, anchors, file names and
