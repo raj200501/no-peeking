@@ -129,11 +129,18 @@ pub fn walk(workspace: &Path, include: &[PathBuf]) -> Tree {
         .enumerate()
         .map(|(index, root)| {
             let mut tracked = HashSet::new();
-            if index > 0 && fs::symlink_metadata(root.join(".git")).is_err() {
+            let own = fs::symlink_metadata(root.join(".git")).is_ok();
+            if index > 0 && !own {
                 return tracked;
             }
             let git = Git::new(root);
-            if git.is_repo() {
+            let in_work_tree = if own {
+                git.is_repo()
+            } else {
+                !is_bare_repo(root)
+                    && git.text(&["rev-parse", "--is-inside-work-tree"]).as_deref() == Some("true")
+            };
+            if in_work_tree {
                 if let Ok(listing) = git.run(&["ls-files", "-z"]) {
                     for name in listing.split(|b| *b == 0) {
                         if !name.is_empty() {

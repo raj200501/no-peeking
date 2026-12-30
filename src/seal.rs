@@ -654,6 +654,22 @@ pub fn run(opts: &SealOptions) -> Result<SealReport, String> {
         ));
     }
 
+    if let Some(top) = crate::audit::git::enclosing_repository(&source) {
+        // A directory that a repository around it tracks files in is a part
+        // of that repository; a copy of the part would lose the repository.
+        let tracked = Git::new(&source)
+            .run(&["ls-files", "-z"])
+            .map(|listing| !listing.is_empty())
+            .unwrap_or(false);
+        if tracked {
+            return Err(format!(
+                "workspace {} is part of the repository at {}: seal its top level",
+                opts.workspace.display(),
+                top.display()
+            ));
+        }
+    }
+
     let original = Git::new(&source);
     let repo = original.is_repo();
     let head = if repo {

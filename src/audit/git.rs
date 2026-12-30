@@ -879,9 +879,21 @@ pub fn open_workspace(workspace: &Path) -> Option<Git> {
     } else if walk::is_bare_repo(workspace) {
         Git::git_dir(workspace)
     } else {
-        return None;
+        // A directory inside the work tree of a repository: git commands
+        // run there operate on that repository.
+        return enclosing_repository(workspace).map(Git::new);
     };
     git.is_repo().then_some(git)
+}
+
+/// The top level of the work tree around `dir`, when `dir` is not the top of
+/// a repository itself but lies inside the work tree of one.
+pub fn enclosing_repository(dir: &Path) -> Option<PathBuf> {
+    if std::fs::symlink_metadata(dir.join(".git")).is_ok() || walk::is_bare_repo(dir) {
+        return None;
+    }
+    let top = PathBuf::from(Git::new(dir).text(&["rev-parse", "--show-toplevel"])?);
+    std::fs::canonicalize(top).ok().filter(|top| top.is_dir())
 }
 
 fn common_dir(git: &Git) -> Option<PathBuf> {
@@ -1001,6 +1013,8 @@ pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
     // With a separate git directory, git lists that directory as the main
     // work tree. It is the store, not a checkout.
     let store = common_dir(&git);
+    // A workspace below the top of a work tree is part of that work tree.
+    let around = enclosing_repository(workspace);
     let mut out: Vec<LinkedWorktree> = Vec::new();
     let mut current: Option<LinkedWorktree> = None;
     let mut bare = false;
@@ -1008,7 +1022,9 @@ pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
         if let Some(tree) = current.take() {
             let canonical = std::fs::canonicalize(&tree.path).unwrap_or_else(|_| tree.path.clone());
             let is_store = store.as_ref() == Some(&canonical);
-            if !*bare && !is_store && canonical != own && !canonical.starts_with(&own) {
+            let is_around = around.as_ref() == Some(&canonical);
+            if !*bare && !is_store && !is_around && canonical != own && !canonical.starts_with(&own)
+            {
                 out.push(LinkedWorktree {
                     path: canonical,
                     head: tree.head,
@@ -1167,11 +1183,41 @@ fn lfs_objects(ctx: &Ctx, common: &Path, sink: &mut Sink) {
 /// Entry point of the channel.
 pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
     let found = ctx.tree;
-    if found.repos.is_empty() && found.bare.is_empty() && found.bundles.is_empty() {
+    let around = enclosing_repository(ctx.workspace);
+    if found.repos.is_empty()
+        && found.bare.is_empty()
+        && found.bundles.is_empty()
+        && around.is_none()
+    {
         sink.note("no git repository in the workspace: the git channel had nothing to check");
     }
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut main_objects: Option<PathBuf> = None;
+    if let Some(top) = &around {
+        // The workspace is a directory below the top of a work tree. git
+        // commands run there reach that repository, so its store is the
+        // store of the workspace.
+        let git = Git::new(top);
+        if let Some(common) = common_dir(&git) {
+            seen.insert(common.clone());
+            main_objects = Some(common.join("objects"));
+            report_worktrees(ctx, &git, sink);
+            lfs_objects(ctx, &common, sink);
+            sink.note(format!(
+                "the workspace is inside the work tree of the repository at {}: git commands run in the workspace reach that repository, so its object store is audited; files of that work tree outside the workspace are not compared (pass its top level as --workspace for those)",
+                top.display()
+            ));
+            let store = Store {
+                git: &git,
+                prefix: String::new(),
+                display: git.display_prefix(),
+                stat: "git",
+                top: true,
+                strict: ctx.strict,
+            };
+            audit_store(ctx, &store, sink)?;
+        }
+    }
     // The workspace repository first: a linked work tree found under an
     // included directory shares its store and must not stand in for it.
     let mut repos: Vec<&PathBuf> = found.repos.iter().collect();

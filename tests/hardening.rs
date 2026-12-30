@@ -1,7 +1,8 @@
 //! Repository shapes that are easy to get wrong: renames in the fix, CRLF
 //! checkouts, binary files, paths that are not UTF-8, submodules, linked
 //! work trees, LFS pointers, shallow clones, SHA-256 repositories, bare
-//! repositories and separate git directories.
+//! repositories, separate git directories and a workspace below the top of
+//! a repository.
 
 use no_peeking::audit::{self, AuditOptions};
 use no_peeking::bench::fixture::{git_at, git_input};
@@ -830,4 +831,80 @@ fn a_separate_git_dir_is_not_mistaken_for_another_work_tree() {
         std::fs::read(sealed.join("lib/duration.py")).unwrap(),
         PRE.as_bytes()
     );
+}
+
+#[test]
+fn a_workspace_below_the_top_of_a_repository_is_audited_through_it() {
+    let tmp = TempDir::new("hard-subdir").unwrap();
+    let (up, base, fixed) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let patch = diff(
+        &up,
+        tmp.path(),
+        "fix.patch",
+        &[base.as_str(), fixed.as_str()],
+    );
+    let top = naive(tmp.path(), &up, &base);
+    let ws = top.join("lib");
+
+    // git commands run in the subdirectory reach the store of the
+    // repository around it, so that store is audited.
+    let report = audit_with(&ws, &patch);
+    assert!(
+        has(&report, "git.post-fix-blob", Strength::Definitive),
+        "{}",
+        report.to_text()
+    );
+    assert!(
+        report
+            .notes
+            .iter()
+            .any(|n| n.contains("inside the work tree")),
+        "{:?}",
+        report.notes
+    );
+    assert!(
+        report
+            .notes
+            .iter()
+            .all(|n| !n.contains("linked work tree") && !n.contains("no git repository")),
+        "{:?}",
+        report.notes
+    );
+
+    // Files that the repository tracks are not dated by their checkout time.
+    let mut opts = AuditOptions::new(&ws);
+    opts.fix_patch = Some(patch.clone());
+    opts.cutoff = Some(T0 + 1000);
+    let dated = audit::run(&opts).unwrap();
+    assert!(
+        dated.findings.iter().all(|f| f.channel != Channel::Time),
+        "{}",
+        dated.to_text()
+    );
+
+    // The part of a repository is not a thing to seal.
+    let error = seal::run(&SealOptions {
+        workspace: ws.clone(),
+        out: tmp.path().join("sealed"),
+        bundle: tmp.path().join("history.bundle"),
+        ..SealOptions::default()
+    })
+    .unwrap_err();
+    assert!(error.contains("top level"), "{error}");
+    assert!(!tmp.path().join("sealed").exists());
+
+    // A plain directory that merely sits inside a work tree, with nothing
+    // tracked in it, is still sealed as a plain directory.
+    let plain = top.join("scratch");
+    write(&plain, "notes.txt", b"nothing here\n");
+    let report = seal::run(&SealOptions {
+        workspace: plain,
+        out: tmp.path().join("sealed-plain"),
+        bundle: tmp.path().join("plain.bundle"),
+        ..SealOptions::default()
+    })
+    .unwrap();
+    assert!(report.sealed, "{}", report.to_text());
 }
