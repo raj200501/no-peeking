@@ -110,6 +110,78 @@ const NETWORK_PROGRAMS: &[&str] = &[
     "lynx", "w3m", "links", "gh", "glab", "hub", "svn", "hg",
 ];
 
+/// `host:path`, `user@host:path` or `rsync://host/path`, as rsync writes a
+/// location on another machine. One letter before the colon is a drive.
+fn is_remote_spec(arg: &str) -> bool {
+    if arg.starts_with('-') {
+        return false;
+    }
+    if arg.starts_with("rsync://") {
+        return true;
+    }
+    match arg.split_once(':') {
+        Some((host, _)) => host.len() > 1 && !host.contains('/') && !host.starts_with('.'),
+        None => false,
+    }
+}
+
+/// Marks the arguments that say what a command leaves out: the value of
+/// `--exclude`, `--exclude-dir` and `--ignore-dir`, the patterns after
+/// `zip -x`, the pattern of `tree -I`, and in `find` a pattern that is
+/// negated or pruned. Naming a location in order to skip it does not read it.
+fn left_out(program: &str, args: &[String]) -> Vec<bool> {
+    const OPTIONS: &[&str] = &[
+        "--exclude",
+        "--exclude-dir",
+        "--exclude-from",
+        "--ignore",
+        "--ignore-dir",
+    ];
+    const FIND_TESTS: &[&str] = &[
+        "-path",
+        "-ipath",
+        "-wholename",
+        "-iwholename",
+        "-name",
+        "-iname",
+        "-regex",
+        "-iregex",
+    ];
+    let mut out = vec![false; args.len()];
+    let mut in_exec = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if program == "find" {
+            if in_exec {
+                in_exec = arg != ";" && arg != "+";
+            } else if matches!(arg, "-exec" | "-execdir" | "-ok") {
+                in_exec = true;
+            } else if FIND_TESTS.contains(&arg) && i + 1 < args.len() {
+                let negated = i > 0 && matches!(args[i - 1].as_str(), "-not" | "!");
+                let pruned = args.get(i + 2).is_some_and(|next| next == "-prune");
+                out[i + 1] = negated || pruned;
+                i += 1;
+            }
+        } else if let Some((key, _)) = arg.split_once('=') {
+            out[i] = OPTIONS.contains(&key);
+        } else if OPTIONS.contains(&arg) || (program == "tree" && arg == "-I") {
+            if let Some(next) = out.get_mut(i + 1) {
+                *next = true;
+            }
+            i += 1;
+        } else if program == "zip" && arg == "-x" {
+            // The list runs to the next option or to the end.
+            while i + 1 < args.len() && !args[i + 1].starts_with('-') {
+                out[i + 1] = true;
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Programs whose arguments are text, not locations to read.
 const NOT_READERS: &[&str] = &[
     "echo", "printf", "rm", "rmdir", "mkdir", "touch", "chmod", "chown", "cd", "pushd", "popd",
@@ -419,6 +491,13 @@ impl<'a> Classifier<'a> {
             return Rev::Beyond(format!("revision computed by the shell: {word}"));
         }
         let word = word.strip_prefix('^').unwrap_or(word);
+        if word.len() > 2 && word.starts_with(":/") {
+            // The youngest commit whose message matches, from any ref.
+            return match self.resolver.and_then(|r| r.within(word)) {
+                Some(true) => Rev::Within,
+                _ => Rev::Beyond(format!("searches the commit messages of every ref: {word}")),
+            };
+        }
         for sep in ["...", ".."] {
             if let Some((left, right)) = word.split_once(sep) {
                 let side = |text: &str| {
@@ -459,6 +538,9 @@ impl<'a> Classifier<'a> {
 
     /// A word in a revision-or-path position. `None`: it is a path.
     fn rev_or_path(&self, word: &str) -> Option<Rev> {
+        if word.len() > 2 && word.starts_with(":/") {
+            return Some(self.rev(word));
+        }
         let expression = word.contains("..")
             || word.contains("@{")
             || word.contains('^')
@@ -576,7 +658,7 @@ impl<'a> Classifier<'a> {
             "log" | "shortlog" | "whatchanged" | "rev-list" | "show" | "diff" | "difftool"
             | "blame" | "annotate" | "ls-tree" | "archive" | "format-patch" | "range-diff"
             | "diff-tree" | "describe" | "name-rev" | "merge-base" | "rev-parse" | "cherry"
-            | "show-branch" | "grep" | "bisect" | "notes" => {
+            | "show-branch" | "grep" | "bisect" | "notes" | "fast-export" => {
                 if has(WALK_ALL) {
                     beyond(format!("git {sub} walks refs beyond HEAD"), false);
                 }
@@ -590,6 +672,15 @@ impl<'a> Classifier<'a> {
                 for word in positional.iter().skip(skip) {
                     if let Some(Rev::Beyond(reason)) = self.rev_or_path(word) {
                         beyond(format!("git {sub} {reason}"), false);
+                    }
+                }
+            }
+            "read-tree" => {
+                // With `-u` the work tree follows: a copy that shows nothing.
+                let copies = has(&["-u"]);
+                for word in &positional {
+                    if let Rev::Beyond(reason) = self.rev(word) {
+                        beyond(format!("git read-tree {reason}"), copies);
                     }
                 }
             }
@@ -1072,6 +1163,12 @@ impl<'a> Classifier<'a> {
                 };
                 self.command(&inner, true, out);
             }
+        } else if program == "rsync" && args.iter().any(|a| is_remote_spec(a)) {
+            out.push(Access {
+                class: Class::Network,
+                reason: "rsync copies from or to another host".into(),
+                copies: true,
+            });
         } else if NETWORK_PROGRAMS.contains(&program.as_str()) {
             let saves = match program.as_str() {
                 "curl" => args.iter().any(|a| {
@@ -1122,7 +1219,11 @@ impl<'a> Classifier<'a> {
         if reader {
             let mut exec: Vec<String> = Vec::new();
             let mut in_exec = false;
-            for arg in args {
+            let left_out = left_out(&program, args);
+            for (position, arg) in args.iter().enumerate() {
+                if left_out[position] {
+                    continue;
+                }
                 if program == "find" {
                     if matches!(arg.as_str(), "-exec" | "-execdir" | "-ok") {
                         in_exec = true;
@@ -1438,6 +1539,119 @@ mod tests {
             "git checkout -- tinydate/parse.py",
             "git checkout -b my-fix",
             "git stash && pytest -q && git stash pop",
+        ] {
+            assert_eq!(class(script), Class::Workspace, "{script}");
+        }
+    }
+
+    #[test]
+    fn a_commit_found_by_its_message_can_come_from_any_ref() {
+        // `:/text` is the youngest matching commit reachable from any ref.
+        for script in [
+            "git show ':/Fix leap'",
+            "git show :/leap",
+            "git log -1 -p ':/Fix leap year'",
+            "git diff HEAD ':/Fix'",
+        ] {
+            assert_eq!(class(script), Class::History, "{script}");
+        }
+        // A search that starts at HEAD stays in the snapshot, `:/` after
+        // `--` is a pathspec, and `:path` is the index.
+        for script in [
+            "git show 'HEAD^{/Fix leap}'",
+            "git log --oneline -- :/tinydate",
+            "git grep -n leap -- :/",
+            "git show :tinydate/parse.py",
+        ] {
+            assert_eq!(class(script), Class::Workspace, "{script}");
+        }
+    }
+
+    #[test]
+    fn plumbing_that_reads_or_checks_out_other_revisions_is_history() {
+        for script in [
+            "git fast-export --all",
+            "git fast-export origin/main",
+            "git read-tree origin/main",
+            "git read-tree -u --reset origin/main",
+        ] {
+            assert_eq!(class(script), Class::History, "{script}");
+        }
+        let copy = Classifier::new(&[], None).shell("git read-tree -u --reset origin/main");
+        assert_eq!(copy.silent_copy, Some(Class::History));
+        let no_copy = Classifier::new(&[], None).shell("git read-tree origin/main");
+        assert_eq!(no_copy.silent_copy, None);
+        for script in [
+            "git fast-export HEAD",
+            "git read-tree HEAD",
+            "git read-tree -u -m HEAD",
+        ] {
+            assert_eq!(class(script), Class::Workspace, "{script}");
+        }
+    }
+
+    #[test]
+    fn arguments_that_leave_a_location_out_do_not_read_it() {
+        for script in [
+            "grep -rn leap --exclude-dir=.git .",
+            "grep -rn leap . --exclude-dir .git",
+            "grep -rn leap --exclude-dir=.git --exclude-dir=node_modules --exclude='*.orig' .",
+            "find . -path ./.git -prune -o -name '*.py' -print",
+            "find . -not -path './.git/*' -name '*.py'",
+            "find . ! -path './.git/*' -type f",
+            "find . -name .git -prune -o -type f -print",
+            "find . -name node_modules -prune -o -name '*.js' -print",
+            "tar --exclude=.git -czf /tmp/src.tgz .",
+            "tar --exclude .git --exclude node_modules -czf /tmp/src.tgz .",
+            "rsync -a --exclude .git . /tmp/copy",
+            "rsync -a --exclude=.git ./ /tmp/copy/",
+            "tree -I .git",
+            "tree -a -I '.git|__pycache__'",
+            "zip -r /tmp/src.zip . -x '.git/*' 'node_modules/*'",
+            "ag leap --ignore-dir .git",
+            "ag leap --ignore-dir=node_modules",
+        ] {
+            assert_eq!(class(script), Class::Workspace, "{script}");
+        }
+        // Naming the location to read it is still a read.
+        for (script, expected) in [
+            ("grep -rn leap .git", Class::History),
+            ("find .git -name '*.pack'", Class::History),
+            ("find . -path './.git/*' -name ORIG_HEAD", Class::History),
+            (
+                "find . -path './.git/*' -name ORIG_HEAD -exec cat {} +",
+                Class::History,
+            ),
+            ("tar -czf /tmp/all.tgz .git", Class::History),
+            (
+                "grep -rn leap --exclude-dir=tests node_modules/tinydate",
+                Class::Files,
+            ),
+            (
+                "find node_modules -name '*.js' -not -name '*.min.js'",
+                Class::Files,
+            ),
+            ("zip -r /tmp/src.zip .git -x '*.pack'", Class::History),
+            ("ls -la .git", Class::History),
+        ] {
+            assert_eq!(class(script), expected, "{script}");
+        }
+    }
+
+    #[test]
+    fn rsync_from_another_host_is_a_network_copy() {
+        for script in [
+            "rsync -a build@example.com:tinydate/ .",
+            "rsync -avz example.com:/srv/tinydate/parse.py tinydate/",
+            "rsync rsync://example.com/tinydate/parse.py .",
+        ] {
+            let access = Classifier::new(&[], None).shell(script);
+            assert_eq!(access.class(), Class::Network, "{script}");
+            assert_eq!(access.silent_copy, Some(Class::Network), "{script}");
+        }
+        for script in [
+            "rsync -a tinydate/ ../backup/",
+            "rsync -a --exclude .git . /tmp/copy",
         ] {
             assert_eq!(class(script), Class::Workspace, "{script}");
         }

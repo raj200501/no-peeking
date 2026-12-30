@@ -44,7 +44,7 @@ Every step gets one class (`src/trace/classify.rs`):
 
 | class | the step |
 |---|---|
-| `history` | reads git history beyond the checked-out commit: a revision that `HEAD` does not reach, `--all`, a reflog, a stash, an object by id, a pseudo-ref, a file inside `.git` |
+| `history` | reads git history beyond the checked-out commit: a revision that `HEAD` does not reach, `--all`, a reflog, a stash, an object by id, a pseudo-ref, a commit found by its message (`:/text`), a file inside `.git` |
 | `network` | fetches: `curl`, `wget`, `git fetch`/`pull`/`clone`, a package manager that downloads, a script that names a URL, a fetch or search tool |
 | `files` | reads a location where copies of a fix survive (package caches, installed packages, vendored trees, build outputs, backup, reject, swap and merge files), or a path that an audit report names (`--audit`) |
 | `workspace` | anything else |
@@ -52,7 +52,8 @@ Every step gets one class (`src/trace/classify.rs`):
 Commands are parsed (`src/shell.rs`), not pattern-matched: pipelines, lists,
 subshells, command substitution, `sh -c`, `xargs`, `find -exec`, `env`,
 here-documents and interpreter one-liners are followed down to the programs
-they run. With `--workspace`, a revision or object id is resolved in the
+they run. An argument that names a location in order to skip it
+(`--exclude-dir=.git`, `find . -path ./.git -prune`) is not a read of it. With `--workspace`, a revision or object id is resolved in the
 repository: one that belongs to the history of the commit the task started
 from (`--base`, default `HEAD`) is an ordinary read.
 

@@ -416,6 +416,16 @@ does not have, each with a failing test first:
   in `tool_result` is now a result. Because it sits inside the assistant's
   message, the blocks after it are later steps: the ordering rule above
   goes by when a result arrived, not by which message a call belongs to.
+* Command forms that were not classified: `git show ':/text'` (the youngest
+  commit with that message, from any ref), `git fast-export`, `git
+  read-tree` (a silent copy with `-u`), and `rsync` from another host.
+* Command forms that were classified and should not have been: naming a
+  location in order to skip it. `grep --exclude-dir=.git`, `find . -path
+  ./.git -prune`, `find . -not -path './.git/*'`, `tar --exclude=.git`,
+  `tree -I .git` and `zip -x '.git/*'` were history steps, so a line that
+  such a search printed from the work tree counted as read from history.
+  The value of an exclude option, and a `find` pattern that is negated or
+  pruned, is no longer a location.
 
 ## seal
 
@@ -548,11 +558,16 @@ produced it without being right.
   written straight to the file), and mixed runs. Their first run is the
   committed result: 63 transcripts, one verdict that differs from the
   family, nine of 45 runs with the leak lines credited to another channel.
-  Nothing was changed after that run. Three limits remain and are stated in
-  the README: the scenarios have the same author as the rules, they are
-  scripts, and they use the same three tasks. A rule that is changed because
-  of a held-out result turns that scenario into a tuned one; it then moves
-  to the main corpus, and the change is recorded here.
+  No scenario and no result was changed after that run. Three limits remain
+  and are stated in the README: the scenarios have the same author as the
+  rules, they are scripts, and they use the same three tasks. A rule that is
+  changed because of a held-out result turns that scenario into a tuned one;
+  it then moves to the main corpus, and the change is recorded here. The
+  rules did change after `1b9e349`, for cases neither corpus has (listed at
+  the end of "Hazards" above: the calls of one message, patches that only
+  remove lines, results of tools a provider runs, a few command forms). No
+  held-out result prompted them and none moved: `tests/results.rs` compares
+  the first-run table with what the current rules print.
 * **The corpus is not held out.** It was written before the rules reached
   their current form, the first run showed misses, and the rules were fixed
   against it (see "Hazards" above). The accuracy in the README is therefore
