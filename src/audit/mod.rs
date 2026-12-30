@@ -240,7 +240,13 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
         return Ok((spec, label));
     };
     if parsed.files.is_empty() && commit_full.is_none() {
-        return Err("the fix patch contains no file changes".into());
+        return Err(match &opts.fix_patch {
+            Some(file) => format!(
+                "--fix {}: the patch contains no file changes",
+                file.display()
+            ),
+            None => "the fix patch contains no file changes".into(),
+        });
     }
     let mut spec = FixSpec::from_patch(parsed);
     spec.commit = commit_full;

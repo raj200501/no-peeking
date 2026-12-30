@@ -1266,9 +1266,25 @@ pub fn run(opts: &TraceOptions) -> Result<TraceReport, String> {
     }
     let reference = read_patch(&opts.fix, "reference fix")?;
     if reference.files.is_empty() {
-        return Err("the fix patch contains no file changes".into());
+        return Err(format!(
+            "--fix {}: the patch contains no file changes",
+            opts.fix.display()
+        ));
     }
     let final_patch = read_patch(&opts.final_patch, "final patch")?;
+    if final_patch.files.is_empty() {
+        // An empty file is the patch of a run that changed nothing. Text
+        // without a file change is the wrong file, not a derived run.
+        let blank = std::fs::read(&opts.final_patch)
+            .map(|bytes| bytes.iter().all(u8::is_ascii_whitespace))
+            .unwrap_or(false);
+        if !blank {
+            return Err(format!(
+                "--final-patch {}: no file changes could be read from it; an empty file stands for a run that changed nothing",
+                opts.final_patch.display()
+            ));
+        }
+    }
     let mut spec = FixSpec::from_patch(reference);
     let reported = match &opts.audit {
         Some(path) => reported_paths(path)?,

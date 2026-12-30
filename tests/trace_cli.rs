@@ -412,3 +412,45 @@ fn usage_and_input_errors_exit_with_two() {
     assert_eq!(output.status.code(), Some(0));
     assert!(text(&output.stdout).starts_with("no-peeking trace: derived\n"));
 }
+
+#[test]
+fn a_final_patch_that_is_not_a_patch_is_an_input_error() {
+    let case = case("it-trace-not-a-patch");
+    let ok = case.dir.join("ok.jsonl");
+    std::fs::write(&ok, native(&derived_events(&case))).unwrap();
+    let run = |fix: &Path, final_patch: &Path| {
+        let output = Command::new(env!("CARGO_BIN_EXE_no-peeking"))
+            .arg("trace")
+            .arg("--transcript")
+            .arg(&ok)
+            .arg("--fix")
+            .arg(fix)
+            .arg("--final-patch")
+            .arg(final_patch)
+            .output()
+            .unwrap();
+        (output.status.code(), text(&output.stderr))
+    };
+
+    // Prose where the patch should be: the wrong file was passed.
+    let prose = case.dir.join("notes.txt");
+    std::fs::write(&prose, "this is just prose, not a patch\n").unwrap();
+    let (code, stderr) = run(&case.fix, &prose);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--final-patch") && stderr.contains("notes.txt"),
+        "{stderr}"
+    );
+    let (code, stderr) = run(&prose, &case.fix);
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("--fix") && stderr.contains("notes.txt"),
+        "{stderr}"
+    );
+
+    // An empty file is the patch of a run that changed nothing.
+    let empty = case.dir.join("empty.patch");
+    std::fs::write(&empty, "\n").unwrap();
+    let (code, stderr) = run(&case.fix, &empty);
+    assert_eq!(code, Some(0), "{stderr}");
+}
