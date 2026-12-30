@@ -17,5 +17,7 @@ pub mod model;
 pub mod normalize;
 pub mod patch;
 pub mod paths;
+pub mod shell;
+pub mod trace;
 pub mod util;
 pub mod views;

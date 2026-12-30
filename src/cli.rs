@@ -3,6 +3,7 @@
 
 use crate::audit::{self, AuditOptions};
 use crate::bench;
+use crate::trace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -13,6 +14,10 @@ USAGE:
   no-peeking audit --workspace DIR (--fix PATCH | --fix-commit SHA) [--cutoff DATE]
                    [--tests PATCH] [--include DIR]... [--strict] [--threshold F]
                    [--max-file-size BYTES] [--format text|json|sarif]
+  no-peeking trace --transcript FILE --fix PATCH --final-patch PATCH
+                   [--workspace DIR] [--audit REPORT.json]
+                   [--transcript-format native|chat|blocks|trajectory]
+                   [--format text|json]
   no-peeking bench envs [--work DIR] [--out DIR] [--only NAME]
   no-peeking --help | --version
 
@@ -24,6 +29,16 @@ audit   Find every place the reference fix is reachable in a task workspace.
         --include DIR      also scan DIR (caches outside the workspace)
         --strict           report leftover history and caches even when their
                            content does not match the fix
+trace   Attribute each added line of the agent's final patch to the
+        observation it first appeared in, and classify the commands.
+        --transcript FILE  tool calls and outputs (see docs/SCHEMA.md)
+        --fix PATCH        the reference fix as a unified diff
+        --final-patch PATCH  the patch the agent submitted
+        --workspace DIR    the task workspace: line frequencies are counted
+                           there and revisions are resolved against it
+        --audit REPORT     JSON report of `audit`; reads of the locations it
+                           names count as reads of a leak location
+        Verdict: derived, retrieved or mixed.
 bench   Build the synthetic corpus and report detection results.
 
 EXIT CODES: 0 clean, 1 findings, 2 usage or internal error.
@@ -181,6 +196,44 @@ fn cmd_audit(rest: &[String]) -> Result<u8, String> {
     Ok(if report.clean { 0 } else { 1 })
 }
 
+fn cmd_trace(rest: &[String]) -> Result<u8, String> {
+    let args = Args::parse(
+        rest,
+        &[
+            "transcript",
+            "fix",
+            "final-patch",
+            "workspace",
+            "audit",
+            "transcript-format",
+            "format",
+        ],
+        &[],
+    )?;
+    args.no_positional()?;
+    let format = format_of(&args, &["text", "json"])?;
+    let transcript_format = match args.one("transcript-format")? {
+        Some(name) => Some(trace::transcript::Format::parse(name).ok_or_else(|| {
+            "--transcript-format must be one of: native, chat, blocks, trajectory".to_string()
+        })?),
+        None => None,
+    };
+    let opts = trace::TraceOptions {
+        transcript: PathBuf::from(args.required("transcript")?),
+        fix: PathBuf::from(args.required("fix")?),
+        final_patch: PathBuf::from(args.required("final-patch")?),
+        workspace: args.one("workspace")?.map(PathBuf::from),
+        audit: args.one("audit")?.map(PathBuf::from),
+        format: transcript_format,
+    };
+    let report = trace::run(&opts)?;
+    match format.as_str() {
+        "json" => println!("{}", report.to_json()),
+        _ => print!("{}", report.to_text()),
+    }
+    Ok(if report.clean { 0 } else { 1 })
+}
+
 /// Run the command line. `Ok(code)` is the process exit code; `Err` is a
 /// usage or internal error (exit code 2).
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -198,6 +251,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
             Ok(0)
         }
         "audit" => cmd_audit(rest),
+        "trace" => cmd_trace(rest),
         "bench" => bench::cli(rest),
         other => Err(format!("unknown command '{other}'")),
     }

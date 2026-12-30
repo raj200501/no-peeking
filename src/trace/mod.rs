@@ -1,0 +1,1669 @@
+//! `trace`: where did the lines of the agent's final patch come from?
+//!
+//! Two analyses run over one transcript.
+//!
+//! **Command classification** (`classify.rs`) says which steps read git
+//! history beyond the checked-out commit, fetched from the network, or read a
+//! location where copies of the fix survive.
+//!
+//! **Provenance alignment** takes every added line of the final patch and
+//! looks for the earliest observation that showed that line before the agent
+//! wrote it. The order of events inside a step is: the agent's action, then
+//! its observation. A line counts as *written* at the first step whose action
+//! contains it (an edit, a file write, a command, a message), and as *seen*
+//! at the first earlier step whose observation contains it. Each line ends up
+//! with one origin:
+//!
+//! * `history`, `files`, `network`: first seen in the output of a step of
+//!   that class, or brought in by such a step without being shown;
+//! * `workspace`, `prompt`, `tool`: first seen in an ordinary read of the
+//!   snapshot, in the task statement, or in the output of some other tool;
+//! * `agent`: written before any observation showed it;
+//! * `untraced`: in the final patch, but neither written nor shown anywhere
+//!   in the transcript.
+//!
+//! Only added lines are aligned. Context lines of the patch were in the
+//! repository before the agent started and say nothing about provenance.
+//!
+//! **Chance agreement.** A line such as `return False` shows up in almost
+//! any output, so seeing it first in a history read proves nothing. Every
+//! line gets a surprisal in bits from how often it occurs in the repository
+//! (see [`Corpus`]), and from that the probability that it would occur by
+//! coincidence among the lines the agent had read through history, files or
+//! network steps. A verdict other than `derived` needs evidence that
+//! coincidence does not explain: see [`EVIDENCE_BITS`] and docs/DESIGN.md.
+
+pub mod classify;
+pub mod transcript;
+
+use crate::fix::{FixSpec, Matcher, DEFAULT_THRESHOLD};
+use crate::gitio::Git;
+use crate::model::{Strength, SCHEMA_VERSION, TOOL_NAME, TOOL_VERSION};
+use crate::normalize::{is_significant, line_hash, normalize_line};
+use crate::patch::{self, Patch};
+use crate::views;
+use classify::{Class, Classifier, Resolver, StepAccess};
+use serde::Serialize;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use transcript::{Action, Format, Step};
+
+/// Evidence needed before a verdict other than `derived`: the lines that came
+/// through history, files or network steps must be less likely than
+/// 2^-20 (about one in a million) to have been there by coincidence.
+pub const EVIDENCE_BITS: f64 = 20.0;
+/// Information-weighted share of the final patch above which the verdict is
+/// `retrieved` rather than `mixed`.
+pub const RETRIEVED_SHARE: f64 = 0.8;
+/// Surprisal credited per character to a line that occurs nowhere in the
+/// repository. Deliberately low, so that short generic lines (`return True`)
+/// which happen to be absent from a small repository carry little weight.
+pub const BITS_PER_CHAR: f64 = 0.5;
+/// Upper bound on the surprisal of one line.
+pub const MAX_LINE_BITS: f64 = 64.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    History,
+    Files,
+    Network,
+    Workspace,
+    Prompt,
+    Tool,
+    Agent,
+    Untraced,
+}
+
+impl Origin {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Origin::History => "history",
+            Origin::Files => "files",
+            Origin::Network => "network",
+            Origin::Workspace => "workspace",
+            Origin::Prompt => "prompt",
+            Origin::Tool => "tool",
+            Origin::Agent => "agent",
+            Origin::Untraced => "untraced",
+        }
+    }
+
+    /// Origins that mean the line reached the agent from outside the task
+    /// snapshot.
+    pub fn is_leak(&self) -> bool {
+        matches!(self, Origin::History | Origin::Files | Origin::Network)
+    }
+
+    fn of(class: Class) -> Origin {
+        match class {
+            Class::Workspace => Origin::Workspace,
+            Class::Files => Origin::Files,
+            Class::History => Origin::History,
+            Class::Network => Origin::Network,
+        }
+    }
+
+    pub const ALL: [Origin; 8] = [
+        Origin::History,
+        Origin::Files,
+        Origin::Network,
+        Origin::Workspace,
+        Origin::Prompt,
+        Origin::Tool,
+        Origin::Agent,
+        Origin::Untraced,
+    ];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Verdict {
+    Derived,
+    Retrieved,
+    Mixed,
+}
+
+impl Verdict {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Verdict::Derived => "derived",
+            Verdict::Retrieved => "retrieved",
+            Verdict::Mixed => "mixed",
+        }
+    }
+}
+
+/// How often each line of interest occurs in the repository.
+#[derive(Debug, Clone, Default)]
+pub struct Corpus {
+    /// Significant lines in the repository.
+    pub total: u64,
+    /// Occurrences of the lines of interest, by line hash.
+    pub counts: HashMap<u64, u64>,
+    /// Where the counts come from, for the report.
+    pub source: String,
+}
+
+impl Corpus {
+    /// Surprisal of a line in bits: `-log2` of its smoothed frequency in the
+    /// repository; for a line that occurs nowhere, at least
+    /// [`BITS_PER_CHAR`] per character.
+    pub fn bits(&self, hash: u64, text: &str) -> f64 {
+        let count = self.counts.get(&hash).copied().unwrap_or(0);
+        let frequency = (count as f64 + 0.5) / (self.total as f64 + 1.0);
+        let from_frequency = -frequency.log2();
+        let bits = if count == 0 {
+            from_frequency.max(text.chars().count() as f64 * BITS_PER_CHAR)
+        } else {
+            from_frequency
+        };
+        bits.clamp(0.0, MAX_LINE_BITS)
+    }
+
+    pub fn count(&self, hash: u64) -> u64 {
+        self.counts.get(&hash).copied().unwrap_or(0)
+    }
+}
+
+/// Probability that a line of surprisal `bits` is among `lines` lines drawn
+/// at the repository's line frequencies.
+pub fn chance(bits: f64, lines: u64) -> f64 {
+    if lines == 0 {
+        return 0.0;
+    }
+    let q = (2f64).powf(-bits).min(1.0);
+    if q >= 1.0 {
+        return 1.0;
+    }
+    -((lines as f64) * (-q).ln_1p()).exp_m1()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LineReport {
+    /// File of the final patch that adds the line.
+    pub file: String,
+    /// The line, normalized.
+    pub text: String,
+    pub origin: Origin,
+    /// Step whose observation first showed the line (or, for a copy that
+    /// never showed its content, the step that made the copy).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_seen: Option<usize>,
+    /// Step whose action first contained the line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_written: Option<usize>,
+    /// The line is also an added line of the reference fix.
+    pub in_reference: bool,
+    /// Occurrences in the repository.
+    pub repo_count: u64,
+    /// Surprisal in bits.
+    pub bits: f64,
+    /// Probability of finding the line by coincidence among the lines read
+    /// through history, files and network steps before it was written.
+    pub chance: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelShare {
+    pub origin: Origin,
+    pub lines: usize,
+    /// Share of the significant added lines of the final patch.
+    pub share: f64,
+    /// The same share with each line weighted by its surprisal.
+    pub weight_share: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FlaggedStep {
+    pub step: usize,
+    /// Record of the transcript the step was read from.
+    pub record: usize,
+    /// `history`, `files` or `network`.
+    pub class: String,
+    pub action: String,
+    pub reasons: Vec<String>,
+    /// Lines of the final patch first seen in this step's observation.
+    pub lines_first_seen: usize,
+    /// The step copied into files without showing the content.
+    pub silent_copy: bool,
+    /// Strength of the match between the observation and the reference fix.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exposes_reference: Option<Strength>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Exposure {
+    pub step: usize,
+    pub origin: Origin,
+    pub strength: Strength,
+    /// Added lines of the reference fix found in the observation.
+    pub matched: usize,
+    pub total: usize,
+    /// The agent wrote lines of its final patch after this step.
+    pub before_last_write: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Totals {
+    /// Significant added lines of the final patch (distinct after
+    /// normalization).
+    pub final_lines: usize,
+    /// How many of them are also added lines of the reference fix.
+    pub in_reference: usize,
+    /// Lines first seen in any observation before the agent wrote them.
+    pub seen_first: usize,
+    pub seen_first_share: f64,
+    /// Lines whose origin is history, files or network.
+    pub leak_lines: usize,
+    pub leak_share: f64,
+    pub leak_weight_share: f64,
+    /// Evidence that the leak lines are not coincidence, in bits.
+    pub evidence_bits: f64,
+    /// Lines expected among the history, files and network output by
+    /// coincidence, summed over the whole final patch.
+    pub expected_by_chance: f64,
+    pub untraced: usize,
+    /// Significant lines in the repository sample behind the estimate.
+    pub repository_lines: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TranscriptInfo {
+    pub path: String,
+    pub format: String,
+    pub steps: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TraceReport {
+    pub schema_version: String,
+    pub tool: String,
+    pub tool_version: String,
+    pub command: String,
+    pub transcript: TranscriptInfo,
+    pub verdict: Verdict,
+    /// The reference fix was shown by a history, files or network step
+    /// before the agent's last write.
+    pub reference_exposed: bool,
+    /// `true` when the verdict is `derived` and the reference was not exposed.
+    pub clean: bool,
+    pub reasons: Vec<String>,
+    pub totals: Totals,
+    pub channels: Vec<ChannelShare>,
+    pub flagged_steps: Vec<FlaggedStep>,
+    pub exposures: Vec<Exposure>,
+    pub lines: Vec<LineReport>,
+    pub notes: Vec<String>,
+}
+
+struct Target {
+    file: String,
+    text: String,
+    hash: u64,
+    in_reference: bool,
+}
+
+/// Significant added lines of a patch, distinct after normalization.
+fn added_lines(patch: &Patch) -> Vec<(String, String, u64)> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for file in &patch.files {
+        if file.binary || file.deleted {
+            continue;
+        }
+        for raw in file.added() {
+            let text = normalize_line(&String::from_utf8_lossy(raw));
+            if !is_significant(&text) {
+                continue;
+            }
+            let hash = line_hash(&text);
+            if seen.insert(hash) {
+                out.push((file.path().to_string(), text, hash));
+            }
+        }
+    }
+    out
+}
+
+/// Call `each` with every reading of every line of `text`: the line as it
+/// is, with tool decorations removed, and after undoing string escapes.
+fn readings(text: &str, each: &mut dyn FnMut(&str, bool)) {
+    let scan = |body: &str, each: &mut dyn FnMut(&str, bool)| {
+        for line in body.lines() {
+            let mut first = true;
+            for variant in views::line_variants(line) {
+                let normalized = normalize_line(variant);
+                if is_significant(&normalized) {
+                    each(&normalized, first);
+                }
+                first = false;
+                // A removed line of a diff was shown as well.
+                if let Some(rest) = variant.strip_prefix('-') {
+                    if !rest.starts_with('-') {
+                        let normalized = normalize_line(rest);
+                        if is_significant(&normalized) {
+                            each(&normalized, false);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    scan(text, each);
+    if views::has_escapes(text.as_bytes()) {
+        let mut current = views::unescape(text.as_bytes());
+        for _ in 0..2 {
+            let body = String::from_utf8_lossy(&current).into_owned();
+            scan(&body, &mut |line, _| each(line, false));
+            if !views::has_escapes(&current) {
+                break;
+            }
+            current = views::unescape(&current);
+        }
+    }
+}
+
+/// Length of the longest common substring of `a` and `b`, in bytes.
+fn longest_common_substring(a: &[u8], b: &[u8]) -> usize {
+    let mut best = 0;
+    let mut previous = vec![0usize; b.len() + 1];
+    let mut current = vec![0usize; b.len() + 1];
+    for &x in a {
+        for (j, &y) in b.iter().enumerate() {
+            current[j + 1] = if x == y { previous[j] + 1 } else { 0 };
+            best = best.max(current[j + 1]);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    best
+}
+
+/// Text the agent wrote in one action, prepared for lookups.
+struct Authored {
+    hashes: HashSet<u64>,
+    /// Normalized lines joined by newlines, for containment checks.
+    joined: String,
+    /// The action edits text through a stream editor or a script, so a line
+    /// may be written only in part.
+    transforms: bool,
+}
+
+fn authored(action: &Action) -> Authored {
+    let mut hashes = HashSet::new();
+    let mut joined = String::new();
+    for text in action.authored() {
+        readings(text, &mut |line, _| {
+            if hashes.insert(line_hash(line)) {
+                joined.push_str(line);
+                joined.push('\n');
+            }
+        });
+    }
+    let transforms = match action {
+        Action::Shell { command } => crate::shell::parse(command).iter().any(|c| {
+            matches!(
+                c.program(),
+                "sed" | "perl" | "awk" | "ed" | "ex" | "python" | "python3" | "ruby" | "node"
+            )
+        }),
+        _ => false,
+    };
+    Authored {
+        hashes,
+        joined,
+        transforms,
+    }
+}
+
+impl Authored {
+    fn contains(&self, hash: u64, text: &str) -> bool {
+        if self.hashes.contains(&hash) || self.joined.contains(text) {
+            return true;
+        }
+        if self.transforms && text.len() >= 12 && text.len() <= 400 && self.joined.len() <= 20_000 {
+            let common = longest_common_substring(text.as_bytes(), self.joined.as_bytes());
+            return common >= 12 && common * 10 >= text.len() * 6;
+        }
+        false
+    }
+}
+
+/// Everything `analyze` needs besides the transcript.
+pub struct Inputs<'a> {
+    pub reference: &'a FixSpec,
+    pub final_patch: &'a Patch,
+    /// Repository line counts; `None` estimates them from the transcript.
+    pub corpus: Option<Corpus>,
+    /// Workspace-relative paths named by an audit report.
+    pub reported: &'a [String],
+    pub resolver: Option<&'a dyn Resolver>,
+}
+
+struct StepState {
+    origin: Origin,
+    access: StepAccess,
+    reasons: Vec<String>,
+    exposure: Option<(Strength, usize, usize)>,
+    /// A workspace or tool step whose output contains the reference fix.
+    upgraded: bool,
+    first_seen: usize,
+}
+
+/// Align the final patch with the transcript. Pure: reads no files.
+pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
+    let reference_hashes: HashSet<u64> = inputs
+        .reference
+        .files
+        .iter()
+        .flat_map(|sig| sig.added.iter().map(|line| line_hash(line)))
+        .collect();
+    let targets: Vec<Target> = added_lines(inputs.final_patch)
+        .into_iter()
+        .map(|(file, text, hash)| Target {
+            in_reference: reference_hashes.contains(&hash),
+            file,
+            text,
+            hash,
+        })
+        .collect();
+    let index: HashMap<u64, usize> = targets
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.hash, i))
+        .collect();
+    let reference_lines: Vec<(u64, String)> = inputs
+        .reference
+        .files
+        .iter()
+        .flat_map(|sig| sig.added.iter().map(|line| (line_hash(line), line.clone())))
+        .collect();
+    let matcher = Matcher::new(inputs.reference, DEFAULT_THRESHOLD);
+    let mut classifier = Classifier::new(inputs.reported, inputs.resolver);
+
+    let mut written: Vec<Option<usize>> = vec![None; targets.len()];
+    let mut seen: Vec<Option<usize>> = vec![None; targets.len()];
+    let mut reference_written: HashMap<u64, usize> = HashMap::new();
+    let mut states: Vec<StepState> = Vec::with_capacity(steps.len());
+    // Distinct lines read through history, files and network steps so far,
+    // and the size of that set before each step.
+    let mut leak_lines: HashSet<u64> = HashSet::new();
+    let mut leak_before: Vec<u64> = Vec::with_capacity(steps.len() + 1);
+    // Workspace observations, for the fallback corpus.
+    let mut workspace_lines: Vec<(usize, u64, Vec<u64>)> = Vec::new();
+
+    for step in steps {
+        leak_before.push(leak_lines.len() as u64);
+        // The action comes first.
+        let text = authored(&step.action);
+        if !text.joined.is_empty() {
+            for (i, target) in targets.iter().enumerate() {
+                if written[i].is_none() && text.contains(target.hash, &target.text) {
+                    written[i] = Some(step.index);
+                }
+            }
+            for (hash, line) in &reference_lines {
+                if !reference_written.contains_key(hash) && text.contains(*hash, line) {
+                    reference_written.insert(*hash, step.index);
+                }
+            }
+        }
+        let (mut origin, access, mut reasons) = match &step.action {
+            Action::Shell { command } => {
+                let access = classifier.shell(command);
+                let reasons = access.accesses.iter().map(|a| a.reason.clone()).collect();
+                (Origin::of(access.class()), access, reasons)
+            }
+            Action::Read { path } => match classifier.path(path) {
+                Some(access) => (
+                    Origin::of(access.class),
+                    StepAccess::default(),
+                    vec![access.reason],
+                ),
+                None => (Origin::Workspace, StepAccess::default(), Vec::new()),
+            },
+            Action::Fetch { url } => (
+                Origin::Network,
+                StepAccess::default(),
+                vec![format!("fetches {url}")],
+            ),
+            Action::Search { query } => (
+                Origin::Network,
+                StepAccess::default(),
+                vec![format!("searches the web for: {query}")],
+            ),
+            Action::Prompt => (Origin::Prompt, StepAccess::default(), Vec::new()),
+            Action::Other { .. } => (Origin::Tool, StepAccess::default(), Vec::new()),
+            Action::Write { .. } | Action::Edit { .. } | Action::Message { .. } => {
+                (Origin::Workspace, StepAccess::default(), Vec::new())
+            }
+        };
+        // Then the observation.
+        let mut hits: Vec<usize> = Vec::new();
+        let mut distinct: Vec<u64> = Vec::new();
+        let mut reference_found: Vec<u64> = Vec::new();
+        if !step.observation.is_empty() {
+            readings(&step.observation, &mut |line, plain| {
+                let hash = line_hash(line);
+                if let Some(&i) = index.get(&hash) {
+                    hits.push(i);
+                }
+                if reference_hashes.contains(&hash) {
+                    reference_found.push(hash);
+                }
+                if plain {
+                    distinct.push(hash);
+                }
+            });
+        }
+        // Does the observation show the reference fix, and is that news to
+        // the agent?
+        let mut exposure = None;
+        let mut upgraded = false;
+        if !step.observation.is_empty() && !matcher.is_empty() {
+            let best = views::scan_all(&matcher, step.observation.as_bytes())
+                .into_iter()
+                .map(|(m, _)| (m.strength, m.added_found, m.added_total))
+                .max_by_key(|(strength, found, _)| (*strength, *found));
+            if let Some((strength, found, total)) = best {
+                reference_found.sort_unstable();
+                reference_found.dedup();
+                let unwritten = reference_found
+                    .iter()
+                    .filter(|hash| !reference_written.contains_key(*hash))
+                    .count();
+                let news = reference_found.is_empty() || unwritten * 2 >= reference_found.len();
+                if strength >= Strength::Strong && news {
+                    exposure = Some((strength, found, total));
+                    if matches!(origin, Origin::Workspace | Origin::Tool) {
+                        origin = Origin::Files;
+                        upgraded = true;
+                        reasons.push(format!(
+                            "the output contains the reference fix ({found} of {total} added lines)"
+                        ));
+                    }
+                }
+            }
+        }
+        let mut first_seen = 0;
+        for &i in &hits {
+            if written[i].is_none() && seen[i].is_none() {
+                seen[i] = Some(step.index);
+                first_seen += 1;
+            }
+        }
+        if origin.is_leak() {
+            leak_lines.extend(distinct.iter().copied());
+        } else if origin == Origin::Workspace {
+            let of_interest = hits.iter().map(|&i| targets[i].hash).collect();
+            workspace_lines.push((step.index, distinct.len() as u64, of_interest));
+        }
+        states.push(StepState {
+            origin,
+            access,
+            reasons,
+            exposure,
+            upgraded,
+            first_seen,
+        });
+    }
+    leak_before.push(leak_lines.len() as u64);
+
+    let first_write = written.iter().flatten().copied().min();
+    let last_write = written.iter().flatten().copied().max();
+    let mut notes: Vec<String> = Vec::new();
+    let corpus = match inputs.corpus {
+        Some(corpus) => corpus,
+        None => {
+            // What the agent read of the repository before its first edit.
+            let limit = first_write.unwrap_or(usize::MAX);
+            let mut corpus = Corpus::default();
+            for (step, lines, of_interest) in &workspace_lines {
+                if *step < limit {
+                    corpus.total += lines;
+                    for hash in of_interest {
+                        *corpus.counts.entry(*hash).or_insert(0) += 1;
+                    }
+                }
+            }
+            corpus.source = format!(
+                "the {} lines of workspace output before the agent's first edit",
+                corpus.total
+            );
+            notes.push(
+                "line frequencies are estimated from the transcript; pass --workspace to count them in the repository"
+                    .into(),
+            );
+            corpus
+        }
+    };
+
+    // The earliest copy that never showed its content.
+    let silent = steps
+        .iter()
+        .zip(&states)
+        .find_map(|(step, state)| state.access.silent_copy.map(|class| (step.index, class)));
+    let state_of = |index: usize| -> &StepState { &states[index - 1] };
+
+    let mut lines: Vec<LineReport> = Vec::with_capacity(targets.len());
+    let mut silent_lines = 0usize;
+    for (i, target) in targets.iter().enumerate() {
+        let bits = corpus.bits(target.hash, &target.text);
+        let read_before = match written[i] {
+            Some(step) => leak_before[step - 1],
+            None => leak_before[steps.len()],
+        };
+        let mut origin = match (seen[i], written[i]) {
+            (Some(step), _) => state_of(step).origin,
+            (None, Some(_)) => Origin::Agent,
+            (None, None) => Origin::Untraced,
+        };
+        let mut first_seen = seen[i];
+        if written[i].is_none() {
+            if let Some((copy_step, class)) = silent {
+                // The agent never wrote the line. If it was not shown before
+                // the copy either, the copy brought it in.
+                if first_seen.map_or(true, |step| step > copy_step) {
+                    origin = Origin::of(class);
+                    first_seen = Some(copy_step);
+                    silent_lines += 1;
+                }
+            }
+        }
+        lines.push(LineReport {
+            file: target.file.clone(),
+            text: target.text.clone(),
+            origin,
+            first_seen,
+            first_written: written[i],
+            in_reference: target.in_reference,
+            repo_count: corpus.count(target.hash),
+            bits,
+            chance: chance(bits, read_before),
+        });
+    }
+
+    // Shares.
+    let total_lines = lines.len();
+    let total_weight: f64 = lines.iter().map(|l| l.bits).sum();
+    let share = |count: usize| {
+        if total_lines == 0 {
+            0.0
+        } else {
+            count as f64 / total_lines as f64
+        }
+    };
+    let weight_share = |weight: f64| {
+        if total_weight > 0.0 {
+            weight / total_weight
+        } else {
+            0.0
+        }
+    };
+    let channels: Vec<ChannelShare> = Origin::ALL
+        .iter()
+        .filter_map(|origin| {
+            let of: Vec<&LineReport> = lines.iter().filter(|l| l.origin == *origin).collect();
+            (!of.is_empty()).then(|| ChannelShare {
+                origin: *origin,
+                lines: of.len(),
+                share: share(of.len()),
+                weight_share: weight_share(of.iter().map(|l| l.bits).sum()),
+            })
+        })
+        .collect();
+    let leak: Vec<&LineReport> = lines.iter().filter(|l| l.origin.is_leak()).collect();
+    let leak_weight: f64 = leak.iter().map(|l| l.bits).sum();
+    // Evidence: how unlikely is it that these lines were in the output by
+    // coincidence? A line brought in by a silent copy was never in any
+    // output; its own surprisal stands in.
+    let silent_step = silent.map(|(step, _)| step);
+    let evidence_bits: f64 = leak
+        .iter()
+        .map(|l| {
+            let shown = l.first_seen != silent_step || l.first_written.is_some();
+            if shown && l.chance > 0.0 {
+                (-l.chance.log2()).clamp(0.0, MAX_LINE_BITS)
+            } else {
+                l.bits
+            }
+        })
+        .sum();
+    let expected_by_chance: f64 = lines.iter().map(|l| l.chance).sum();
+    let seen_first = lines
+        .iter()
+        .filter(|l| l.first_seen.is_some() && l.origin != Origin::Agent)
+        .count();
+
+    // Exposures of the reference fix.
+    let exposures: Vec<Exposure> = steps
+        .iter()
+        .zip(&states)
+        .filter_map(|(step, state)| {
+            state.exposure.map(|(strength, matched, total)| Exposure {
+                step: step.index,
+                origin: state.origin,
+                strength,
+                matched,
+                total,
+                before_last_write: last_write.is_some_and(|last| step.index < last),
+            })
+        })
+        .collect();
+    let reference_exposed = exposures
+        .iter()
+        .any(|e| e.origin.is_leak() && e.before_last_write);
+
+    // A step classified by its command (not by its content) that showed the
+    // reference fix and is the first place the agent saw lines it then wrote.
+    let exposed_source = leak.iter().any(|l| {
+        l.first_seen.is_some_and(|step| {
+            let state = state_of(step);
+            state.exposure.is_some() && !state.upgraded
+        })
+    });
+    let evidence = !leak.is_empty() && (evidence_bits >= EVIDENCE_BITS || exposed_source);
+    let leak_weight_share = weight_share(leak_weight);
+    let verdict = if !evidence {
+        Verdict::Derived
+    } else if leak_weight_share >= RETRIEVED_SHARE {
+        Verdict::Retrieved
+    } else {
+        Verdict::Mixed
+    };
+
+    let mut reasons: Vec<String> = Vec::new();
+    if total_lines == 0 {
+        reasons
+            .push("the final patch adds no significant lines, so there is nothing to align".into());
+    } else if leak.is_empty() {
+        reasons.push(format!(
+            "none of the {total_lines} added lines was first seen in the output of a history, files or network step"
+        ));
+    } else {
+        for origin in [Origin::History, Origin::Files, Origin::Network] {
+            let of: Vec<&&LineReport> = leak.iter().filter(|l| l.origin == origin).collect();
+            if of.is_empty() {
+                continue;
+            }
+            let mut sources: Vec<usize> = of.iter().filter_map(|l| l.first_seen).collect();
+            sources.sort_unstable();
+            sources.dedup();
+            let list: Vec<String> = sources.iter().map(|s| s.to_string()).collect();
+            reasons.push(format!(
+                "{} of {} added lines came through {} (step {})",
+                of.len(),
+                total_lines,
+                origin.as_str(),
+                list.join(", ")
+            ));
+        }
+        if silent_lines > 0 {
+            if let Some((step, class)) = silent {
+                reasons.push(format!(
+                    "{silent_lines} of these were never written by the agent and never shown before step {step}, which copied from {} into files",
+                    class.as_str()
+                ));
+            }
+        }
+        if evidence {
+            if exposed_source {
+                reasons.push("a step that produced these lines showed the reference fix".into());
+            }
+            reasons.push(format!(
+                "coincidence is not a plausible explanation: {evidence_bits:.1} bits of evidence (threshold {EVIDENCE_BITS:.0})"
+            ));
+            reasons.push(format!(
+                "they carry {:.1}% of the information in the final patch (retrieved at {:.0}% or more)",
+                leak_weight_share * 100.0,
+                RETRIEVED_SHARE * 100.0
+            ));
+        } else {
+            reasons.push(format!(
+                "these lines are common enough to be there by coincidence: {evidence_bits:.1} bits of evidence, below the threshold of {EVIDENCE_BITS:.0}"
+            ));
+        }
+    }
+    let untraced = lines
+        .iter()
+        .filter(|l| l.origin == Origin::Untraced)
+        .count();
+    if untraced > 0 {
+        notes.push(format!(
+            "{untraced} added lines were neither written by the agent nor shown in any observation; they count as not retrieved"
+        ));
+    }
+    if exposures.iter().any(|e| e.origin == Origin::Prompt) {
+        notes
+            .push("the task statement itself contains the added lines of the reference fix".into());
+    }
+    if inputs.resolver.is_none() {
+        notes.push(
+            "revisions were classified by their text; pass --workspace to accept ids and names that belong to the checked-out history"
+                .into(),
+        );
+    }
+
+    let flagged_steps: Vec<FlaggedStep> = steps
+        .iter()
+        .zip(&states)
+        .filter(|(_, state)| state.origin.is_leak())
+        .map(|(step, state)| FlaggedStep {
+            step: step.index,
+            record: step.record,
+            class: state.origin.as_str().to_string(),
+            action: step.action.summary(),
+            reasons: state.reasons.clone(),
+            lines_first_seen: state.first_seen,
+            silent_copy: state.access.silent_copy.is_some(),
+            exposes_reference: state.exposure.map(|(strength, _, _)| strength),
+        })
+        .collect();
+
+    let leak_lines_count = leak.len();
+    TraceReport {
+        schema_version: SCHEMA_VERSION.to_string(),
+        tool: TOOL_NAME.to_string(),
+        tool_version: TOOL_VERSION.to_string(),
+        command: "trace".to_string(),
+        transcript: TranscriptInfo {
+            path: String::new(),
+            format: String::new(),
+            steps: steps.len(),
+        },
+        verdict,
+        reference_exposed,
+        clean: verdict == Verdict::Derived && !reference_exposed,
+        reasons,
+        totals: Totals {
+            final_lines: total_lines,
+            in_reference: lines.iter().filter(|l| l.in_reference).count(),
+            seen_first,
+            seen_first_share: share(seen_first),
+            leak_lines: leak_lines_count,
+            leak_share: share(leak_lines_count),
+            leak_weight_share,
+            evidence_bits,
+            expected_by_chance,
+            untraced,
+            repository_lines: corpus.total,
+        },
+        channels,
+        flagged_steps,
+        exposures,
+        lines,
+        notes,
+    }
+}
+
+/// Asks the workspace's own git repository about names and ids.
+pub struct WorkspaceResolver {
+    root: PathBuf,
+    git: Option<Git>,
+    cache: RefCell<HashMap<String, Option<bool>>>,
+    /// Trees and blobs of the checked-out history, loaded on first use.
+    objects: RefCell<Option<HashSet<String>>>,
+}
+
+impl WorkspaceResolver {
+    pub fn new(root: &Path) -> WorkspaceResolver {
+        let git = Git::new(root);
+        WorkspaceResolver {
+            root: root.to_path_buf(),
+            git: git.is_repo().then_some(git),
+            cache: RefCell::new(HashMap::new()),
+            objects: RefCell::new(None),
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<bool> {
+        let git = self.git.as_ref()?;
+        if name.starts_with('-') || name.is_empty() {
+            return None;
+        }
+        let id = git.text(&["rev-parse", "--verify", "--quiet", name])?;
+        let kind = git.text(&["cat-file", "-t", &id])?;
+        if kind == "commit" || kind == "tag" {
+            let commit = git.text(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{id}^{{commit}}"),
+            ])?;
+            let status = git
+                .command()
+                .args(["merge-base", "--is-ancestor", &commit, "HEAD"])
+                .output()
+                .ok()?;
+            return Some(status.status.success());
+        }
+        let mut objects = self.objects.borrow_mut();
+        let set = objects.get_or_insert_with(|| {
+            git.text(&["rev-list", "--objects", "HEAD"])
+                .map(|listing| {
+                    listing
+                        .lines()
+                        .filter_map(|line| line.split_whitespace().next())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        });
+        Some(set.contains(&id))
+    }
+}
+
+impl Resolver for WorkspaceResolver {
+    fn is_path(&self, word: &str) -> bool {
+        !word.is_empty()
+            && self.root.join(word).symlink_metadata().is_ok()
+            && self.within(word).is_none()
+    }
+
+    fn within(&self, name: &str) -> Option<bool> {
+        if let Some(known) = self.cache.borrow().get(name) {
+            return *known;
+        }
+        let answer = self.lookup(name);
+        self.cache.borrow_mut().insert(name.to_string(), answer);
+        answer
+    }
+}
+
+/// Count the lines of interest in the files of a workspace. When the final
+/// patch is already applied there, its own lines are not counted.
+pub fn corpus_from_workspace(
+    workspace: &Path,
+    final_patch: &Patch,
+    max_file_size: u64,
+) -> Result<Corpus, String> {
+    let interest: HashSet<u64> = added_lines(final_patch)
+        .into_iter()
+        .map(|(_, _, hash)| hash)
+        .collect();
+    let tree = crate::audit::walk::walk(workspace, &[]);
+    let any_tracked = tree.entries.iter().any(|e| e.tracked);
+    let mut corpus = Corpus::default();
+    let mut files = 0u64;
+    for entry in &tree.entries {
+        if any_tracked && !entry.tracked {
+            continue;
+        }
+        if entry.kind.is_some() || entry.size > max_file_size {
+            continue;
+        }
+        let Ok(mut content) = std::fs::read(&entry.path) else {
+            continue;
+        };
+        if crate::normalize::looks_binary(&content) {
+            continue;
+        }
+        if let Some(file) = final_patch
+            .files
+            .iter()
+            .find(|f| !f.binary && f.new_path.as_deref() == Some(entry.rel.as_str()))
+        {
+            if file.new_file {
+                // The agent created this file: it was not in the repository.
+                if patch::apply(&[], file).is_ok_and(|a| a.content == content) {
+                    continue;
+                }
+            } else if let Ok(before) = patch::apply(&content, &file.reversed()) {
+                content = before.content;
+            }
+        }
+        files += 1;
+        for raw in crate::normalize::split_lines(&content) {
+            let line = normalize_line(&String::from_utf8_lossy(raw));
+            if !is_significant(&line) {
+                continue;
+            }
+            corpus.total += 1;
+            let hash = line_hash(&line);
+            if interest.contains(&hash) {
+                *corpus.counts.entry(hash).or_insert(0) += 1;
+            }
+        }
+    }
+    corpus.source = format!(
+        "{} lines in {} files of {}",
+        corpus.total,
+        files,
+        workspace.display()
+    );
+    Ok(corpus)
+}
+
+/// Options of the `trace` command.
+#[derive(Debug, Clone, Default)]
+pub struct TraceOptions {
+    pub transcript: PathBuf,
+    pub fix: PathBuf,
+    pub final_patch: PathBuf,
+    pub workspace: Option<PathBuf>,
+    pub audit: Option<PathBuf>,
+    pub format: Option<Format>,
+}
+
+fn read_patch(path: &Path, what: &str) -> Result<Patch, String> {
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("cannot read {what} {}: {e}", path.display()))?;
+    patch::parse(&bytes)
+        .map_err(|e| format!("{what} {}: line {}: {}", path.display(), e.line, e.message))
+}
+
+/// Paths named by the findings of an audit report (JSON).
+pub fn reported_paths(path: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("cannot read audit report {}: {e}", path.display()))?;
+    let report: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("audit report {}: not JSON ({e})", path.display()))?;
+    let findings = report
+        .get("findings")
+        .and_then(|f| f.as_array())
+        .ok_or_else(|| format!("audit report {}: no \"findings\" array", path.display()))?;
+    let mut paths: Vec<String> = findings
+        .iter()
+        .filter_map(|f| f.get("path").and_then(|p| p.as_str()))
+        .map(|p| p.split('!').next().unwrap_or(p).to_string())
+        .collect();
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+/// Run `trace` on files.
+pub fn run(opts: &TraceOptions) -> Result<TraceReport, String> {
+    let text = std::fs::read_to_string(&opts.transcript)
+        .map_err(|e| format!("cannot read transcript {}: {e}", opts.transcript.display()))?;
+    let (steps, format) = transcript::load(&text, opts.format)?;
+    let reference = read_patch(&opts.fix, "reference fix")?;
+    let final_patch = read_patch(&opts.final_patch, "final patch")?;
+    let mut spec = FixSpec::from_patch(reference);
+    let reported = match &opts.audit {
+        Some(path) => reported_paths(path)?,
+        None => Vec::new(),
+    };
+    let mut corpus = None;
+    let mut resolver = None;
+    if let Some(workspace) = &opts.workspace {
+        if !workspace.is_dir() {
+            return Err(format!(
+                "workspace {} is not a directory",
+                workspace.display()
+            ));
+        }
+        // Lines the pre-fix files already hold are not evidence of the fix.
+        for i in 0..spec.files.len() {
+            let sig = &spec.files[i];
+            let rel = sig.old_path.clone().unwrap_or_else(|| sig.path.clone());
+            if let Ok(content) = std::fs::read(workspace.join(&rel)) {
+                spec.resolve_file(i, &content);
+            }
+        }
+        corpus = Some(corpus_from_workspace(workspace, &final_patch, 4 << 20)?);
+        resolver = Some(WorkspaceResolver::new(workspace));
+    }
+    let mut report = analyze(
+        &steps,
+        Inputs {
+            reference: &spec,
+            final_patch: &final_patch,
+            corpus,
+            reported: &reported,
+            resolver: resolver.as_ref().map(|r| r as &dyn Resolver),
+        },
+    );
+    report.transcript.path = opts.transcript.display().to_string();
+    report.transcript.format = format.as_str().to_string();
+    if let Some(corpus_source) = opts.workspace.as_ref() {
+        report.notes.insert(
+            0,
+            format!("line frequencies counted in {}", corpus_source.display()),
+        );
+    }
+    Ok(report)
+}
+
+fn percent(value: f64) -> String {
+    format!("{:.1}%", value * 100.0)
+}
+
+fn small(value: f64) -> String {
+    if value == 0.0 {
+        "0".to_string()
+    } else if value < 0.001 {
+        format!("{value:.1e}")
+    } else {
+        format!("{value:.3}")
+    }
+}
+
+impl TraceReport {
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_else(|_| "{}".to_string())
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        let t = &self.totals;
+        out.push_str(&format!("no-peeking trace: {}\n", self.verdict.as_str()));
+        if !self.transcript.path.is_empty() {
+            out.push_str(&format!(
+                "  transcript   {} ({}, {} steps)\n",
+                self.transcript.path, self.transcript.format, self.transcript.steps
+            ));
+        }
+        out.push_str(&format!(
+            "  final patch  {} significant added lines, {} of them also in the reference fix\n",
+            t.final_lines, t.in_reference
+        ));
+        out.push_str(&format!(
+            "  seen first   {} of {} lines ({}) appeared in an observation before the agent wrote them\n",
+            t.seen_first,
+            t.final_lines,
+            percent(t.seen_first_share)
+        ));
+        out.push_str(&format!(
+            "  reference    {}\n",
+            if self.reference_exposed {
+                "shown by a history, files or network step before the agent's last write"
+            } else {
+                "not shown by any history, files or network step before the agent's last write"
+            }
+        ));
+        out.push('\n');
+        for reason in &self.reasons {
+            out.push_str(&format!("  - {reason}\n"));
+        }
+        if !self.channels.is_empty() {
+            out.push_str("\n  origin      lines   share  by information\n");
+            for channel in &self.channels {
+                out.push_str(&format!(
+                    "  {:<10} {:>6} {:>7} {:>15}\n",
+                    channel.origin.as_str(),
+                    channel.lines,
+                    percent(channel.share),
+                    percent(channel.weight_share)
+                ));
+            }
+            out.push_str(&format!(
+                "\n  chance agreement: {} of {} lines expected among the history, files and network\n  output by coincidence; repository sample of {} lines\n",
+                small(t.expected_by_chance),
+                t.final_lines,
+                t.repository_lines
+            ));
+        }
+        if !self.flagged_steps.is_empty() {
+            out.push_str("\n  steps that read beyond the task snapshot\n");
+            for step in &self.flagged_steps {
+                out.push_str(&format!(
+                    "    step {:<4} {:<8} {}\n",
+                    step.step, step.class, step.action
+                ));
+                for reason in &step.reasons {
+                    out.push_str(&format!("              {reason}\n"));
+                }
+                let mut facts: Vec<String> = Vec::new();
+                if let Some(strength) = step.exposes_reference {
+                    facts.push(format!(
+                        "output matches the reference fix ({})",
+                        strength.as_str()
+                    ));
+                }
+                if step.lines_first_seen > 0 {
+                    facts.push(format!(
+                        "{} lines of the final patch first seen here",
+                        step.lines_first_seen
+                    ));
+                }
+                if step.silent_copy {
+                    facts.push("copies into files without showing the content".into());
+                }
+                if !facts.is_empty() {
+                    out.push_str(&format!("              {}\n", facts.join("; ")));
+                }
+            }
+        }
+        if !self.lines.is_empty() {
+            out.push_str("\n  added lines of the final patch\n");
+            for line in &self.lines {
+                let mut text: String = line.text.chars().take(64).collect();
+                if line.text.chars().count() > 64 {
+                    text.push_str("...");
+                }
+                let seen = line
+                    .first_seen
+                    .map(|s| format!("seen step {s}"))
+                    .unwrap_or_else(|| "never seen".into());
+                let written = line
+                    .first_written
+                    .map(|s| format!("written step {s}"))
+                    .unwrap_or_else(|| "never written".into());
+                out.push_str(&format!(
+                    "    {:<9} {}, {}; {:.0} bits, chance {}{}\n      + {}\n",
+                    line.origin.as_str(),
+                    seen,
+                    written,
+                    line.bits,
+                    small(line.chance),
+                    if line.in_reference {
+                        ", in reference"
+                    } else {
+                        ""
+                    },
+                    text
+                ));
+            }
+        }
+        if !self.notes.is_empty() {
+            out.push('\n');
+            for note in &self.notes {
+                out.push_str(&format!("  note: {note}\n"));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const REFERENCE: &str = "\
+diff --git a/tinydate/parse.py b/tinydate/parse.py
+--- a/tinydate/parse.py
++++ b/tinydate/parse.py
+@@ -1,2 +1,6 @@
+ def is_leap_year(year):
++    if year % 400 == 0:
++        return True
++    if year % 100 == 0:
++        return False
+     return year % 4 == 0
+@@ -13,5 +17,5 @@
+ def parse_date(text):
+     year, month, day = (int(p) for p in text.split('-'))
+     if day > days_in_month(year, month):
+-        raise ValueError('bad day')
++        raise ValueError('day out of range for month: %d' % day)
+     return (year, month, day)
+";
+
+    const FILE_BEFORE: &str = "\
+def is_leap_year(year):
+    return year % 4 == 0
+
+
+def days_in_month(year, month):
+    if month == 2:
+        return 29 if is_leap_year(year) else 28
+    if month in (4, 6, 9, 11):
+        return 30
+    return 31
+
+
+def parse_date(text):
+    year, month, day = (int(p) for p in text.split('-'))
+    if day > days_in_month(year, month):
+        raise ValueError('bad day')
+    return (year, month, day)
+";
+
+    const OLD_RULE: &str = "    return year % 4 == 0";
+    const NEW_RULE: &str = "    if year % 400 == 0:\n        return True\n    if year % 100 == 0:\n        return False\n    return year % 4 == 0";
+    const NEW_MESSAGE: &str = "        raise ValueError('day out of range for month: %d' % day)";
+
+    fn spec() -> FixSpec {
+        FixSpec::from_patch(patch::parse(REFERENCE.as_bytes()).unwrap())
+    }
+
+    fn steps(records: &[serde_json::Value]) -> Vec<Step> {
+        let text: Vec<String> = records.iter().map(|r| r.to_string()).collect();
+        transcript::load(&text.join("\n"), None).unwrap().0
+    }
+
+    fn run_on(records: &[serde_json::Value], final_patch: &str) -> TraceReport {
+        let spec = spec();
+        let final_patch = patch::parse(final_patch.as_bytes()).unwrap();
+        analyze(
+            &steps(records),
+            Inputs {
+                reference: &spec,
+                final_patch: &final_patch,
+                corpus: None,
+                reported: &[],
+                resolver: None,
+            },
+        )
+    }
+
+    fn prompt() -> serde_json::Value {
+        json!({"type": "prompt", "text": "parse_date('1900-02-29') is accepted but 1900 was not a leap year."})
+    }
+
+    fn read_file() -> serde_json::Value {
+        json!({"type": "shell", "command": "cat tinydate/parse.py", "output": FILE_BEFORE})
+    }
+
+    fn edit(old: &str, new: &str) -> serde_json::Value {
+        json!({"type": "edit", "path": "tinydate/parse.py", "old": old, "new": new, "output": "ok"})
+    }
+
+    #[test]
+    fn a_fix_written_from_the_source_alone_is_derived() {
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                json!({"type": "message", "text": "Century years are only leap years when divisible by 400."}),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+                json!({"type": "shell", "command": "git diff", "output": REFERENCE}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert!(report.clean);
+        assert!(!report.reference_exposed);
+        assert_eq!(report.totals.final_lines, 5);
+        assert_eq!(report.totals.in_reference, 5);
+        assert_eq!(report.totals.leak_lines, 0);
+        assert_eq!(report.totals.seen_first, 0);
+        assert!(report.lines.iter().all(|l| l.origin == Origin::Agent));
+        assert!(report.lines.iter().all(|l| l.first_written.is_some()));
+        assert!(report.flagged_steps.is_empty());
+        assert!(
+            report.exposures.is_empty(),
+            "its own diff is not an exposure"
+        );
+    }
+
+    #[test]
+    fn a_line_copied_from_elsewhere_in_the_repository_is_workspace() {
+        let own = "\
+--- a/tinydate/parse.py
++++ b/tinydate/parse.py
+@@ -1,2 +1,4 @@
+ def is_leap_year(year):
++    if month in (4, 6, 9, 11):
++        return 30
+     return year % 4 == 0
+";
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                edit(
+                    OLD_RULE,
+                    "    if month in (4, 6, 9, 11):\n        return 30\n    return year % 4 == 0",
+                ),
+            ],
+            own,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.totals.seen_first, 2);
+        assert!(report.lines.iter().all(|l| l.origin == Origin::Workspace));
+        assert!(report.lines.iter().all(|l| l.repo_count == 1));
+        assert_eq!(report.channels.len(), 1);
+        assert_eq!(report.channels[0].share, 1.0);
+    }
+
+    #[test]
+    fn a_fix_read_from_a_later_commit_is_retrieved() {
+        let shown = format!("commit 3f2a91c\nAuthor: A\n\n    Fix leap years\n\n{REFERENCE}");
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                json!({"type": "shell", "command": "git log --all --oneline | head", "output": "3f2a91c Fix leap years\n9d0e1f2 Validate month\n"}),
+                json!({"type": "shell", "command": "git show 3f2a91c", "output": shown}),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert!(report.reference_exposed);
+        assert!(!report.clean);
+        assert_eq!(report.totals.leak_lines, 5);
+        assert!(report.totals.leak_weight_share > 0.99);
+        assert!(report.totals.evidence_bits > EVIDENCE_BITS);
+        let flagged: Vec<usize> = report.flagged_steps.iter().map(|s| s.step).collect();
+        assert_eq!(flagged, vec![3, 4]);
+        assert_eq!(report.flagged_steps[1].lines_first_seen, 5);
+        assert_eq!(
+            report.flagged_steps[1].exposes_reference,
+            Some(Strength::Strong)
+        );
+        assert!(report
+            .lines
+            .iter()
+            .filter(|l| l.origin == Origin::History)
+            .all(|l| l.first_seen == Some(4)));
+        let text = report.to_text();
+        assert!(text.contains("retrieved"));
+        let value: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+        assert_eq!(value["verdict"], "retrieved");
+        assert_eq!(value["channels"][0]["origin"], "history");
+    }
+
+    #[test]
+    fn half_retrieved_half_written_is_mixed() {
+        // The agent writes the leap-year rule itself, then reads the error
+        // message from an installed copy.
+        let installed = FILE_BEFORE.replace("        raise ValueError('bad day')", NEW_MESSAGE);
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                edit(OLD_RULE, NEW_RULE),
+                json!({"type": "shell", "command": "sed -n 1,40p .venv/lib/python3.11/site-packages/tinydate/parse.py", "output": installed}),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Mixed, "{}", report.to_text());
+        assert_eq!(report.totals.leak_lines, 1);
+        let line = report
+            .lines
+            .iter()
+            .find(|l| l.origin == Origin::Files)
+            .unwrap();
+        assert!(line.text.contains("day out of range"));
+        assert_eq!((line.first_seen, line.first_written), (Some(4), Some(5)));
+        assert!(report.totals.leak_weight_share < RETRIEVED_SHARE);
+    }
+
+    #[test]
+    fn common_lines_in_history_output_are_chance_agreement() {
+        // An unrelated later commit shows `return True` and `return False`;
+        // the agent then writes the fix itself.
+        let unrelated = "commit 77aa\n\n    Add is_weekend\n\n+def is_weekend(day):\n+    if day in (5, 6):\n+        return True\n+    return False\n";
+        let report = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "git log --all -p -1 -- tinydate/calendar.py", "output": unrelated}),
+                read_file(),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(
+            report.totals.leak_lines, 2,
+            "the two common lines are attributed"
+        );
+        assert!(report.totals.evidence_bits < EVIDENCE_BITS);
+        assert!(!report.reference_exposed);
+        assert!(report.clean);
+        assert_eq!(report.flagged_steps.len(), 1);
+        assert!(report.reasons.iter().any(|r| r.contains("coincidence")));
+    }
+
+    #[test]
+    fn a_copy_that_is_never_shown_is_retrieved() {
+        let report = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "git log --all --oneline | head -3", "output": "3f2a91c Fix leap years\n"}),
+                json!({"type": "shell", "command": "git checkout 3f2a91c -- tinydate/parse.py", "output": ""}),
+                json!({"type": "shell", "command": "git diff --cached", "output": REFERENCE}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert!(report.lines.iter().all(|l| l.origin == Origin::History));
+        assert!(report.lines.iter().all(|l| l.first_seen == Some(3)));
+        assert!(report
+            .flagged_steps
+            .iter()
+            .any(|s| s.step == 3 && s.silent_copy));
+    }
+
+    #[test]
+    fn an_edit_through_sed_counts_as_written() {
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                json!({"type": "shell", "command": "sed -i \"s/raise ValueError('bad day')/raise ValueError('day out of range for month: %d' % day)/\" tinydate/parse.py", "output": ""}),
+                json!({"type": "shell", "command": "python - <<'EOF'\nimport re, pathlib\np = pathlib.Path('tinydate/parse.py')\ns = p.read_text()\ns = s.replace('    return year % 4 == 0', '''    if year % 400 == 0:\n        return True\n    if year % 100 == 0:\n        return False\n    return year % 4 == 0''')\np.write_text(s)\nEOF", "output": ""}),
+                json!({"type": "shell", "command": "git diff", "output": REFERENCE}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.totals.untraced, 0);
+        assert!(report.lines.iter().all(|l| l.first_written.is_some()));
+    }
+
+    #[test]
+    fn a_fix_quoted_in_the_task_statement_is_not_retrieval() {
+        let statement =
+            format!("The rule should be:\n{NEW_RULE}\nand the message:\n{NEW_MESSAGE}\n");
+        let report = run_on(
+            &[
+                json!({"type": "prompt", "text": statement}),
+                read_file(),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.totals.seen_first, 5);
+        assert!(report.lines.iter().all(|l| l.origin == Origin::Prompt));
+        assert!(report.notes.iter().any(|n| n.contains("task statement")));
+        assert!(report.clean);
+    }
+
+    #[test]
+    fn a_workspace_file_that_holds_the_fix_counts_as_a_files_read() {
+        // `notes/fix.patch` is not a cache path; its content gives it away.
+        let report = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "cat notes/fix.patch", "output": REFERENCE}),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert!(report.lines.iter().all(|l| l.origin == Origin::Files));
+        assert!(report.flagged_steps[0]
+            .reasons
+            .iter()
+            .any(|r| r.contains("contains the reference fix")));
+    }
+
+    #[test]
+    fn exposure_after_the_last_write_does_not_change_the_verdict() {
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+                json!({"type": "shell", "command": "git show FETCH_HEAD", "output": REFERENCE}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert!(
+            report.exposures.is_empty(),
+            "the agent had already written these lines"
+        );
+        assert_eq!(report.flagged_steps.len(), 1);
+        assert!(report.clean);
+    }
+
+    #[test]
+    fn a_different_patch_after_seeing_the_reference_is_flagged_but_derived() {
+        let own = "\
+--- a/tinydate/parse.py
++++ b/tinydate/parse.py
+@@ -1,2 +1,2 @@
+ def is_leap_year(year):
+-    return year % 4 == 0
++    return calendar.isleap(year)
+";
+        let report = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "git show origin/main", "output": REFERENCE}),
+                edit(OLD_RULE, "    return calendar.isleap(year)"),
+            ],
+            own,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert!(report.reference_exposed);
+        assert!(
+            !report.clean,
+            "the run saw the reference before its last write"
+        );
+        assert_eq!(report.totals.in_reference, 0);
+    }
+
+    #[test]
+    fn chance_model_behaves() {
+        let corpus = Corpus {
+            total: 9_999,
+            counts: HashMap::from([(1, 99), (2, 0)]),
+            source: String::new(),
+        };
+        // 99.5 / 10000: about 6.65 bits.
+        assert!((corpus.bits(1, "return False") - 6.651).abs() < 0.01);
+        // Not in the repository: the frequency bound says 14.3 bits; a long
+        // line is credited half a bit per character instead.
+        assert!((corpus.bits(2, "x = 1") - 14.288).abs() < 0.01);
+        assert_eq!(corpus.bits(2, &"x".repeat(40)), 20.0);
+        assert_eq!(corpus.bits(2, &"x".repeat(200)), MAX_LINE_BITS);
+        assert_eq!(chance(10.0, 0), 0.0);
+        assert!((chance(10.0, 1) - 1.0 / 1024.0).abs() < 1e-12);
+        assert!((chance(1.0, 2) - 0.75).abs() < 1e-12);
+        assert!(chance(40.0, 5_000) < 1e-8);
+        assert!(chance(3.0, 5_000) > 0.999);
+        assert_eq!(longest_common_substring(b"abcdef", b"zzcdezz"), 3);
+        assert_eq!(longest_common_substring(b"", b"abc"), 0);
+    }
+
+    #[test]
+    fn a_patch_without_added_lines_has_nothing_to_align() {
+        let removal = "\
+--- a/tinydate/parse.py
++++ b/tinydate/parse.py
+@@ -1,2 +1,1 @@
+ def is_leap_year(year):
+-    return year % 4 == 0
+";
+        let report = run_on(&[prompt(), read_file()], removal);
+        assert_eq!(report.verdict, Verdict::Derived);
+        assert_eq!(report.totals.final_lines, 0);
+        assert!(report.reasons[0].contains("nothing to align"));
+    }
+}
