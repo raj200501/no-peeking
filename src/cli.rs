@@ -16,7 +16,7 @@ USAGE:
                    [--tests PATCH] [--include DIR]... [--strict] [--threshold F]
                    [--max-file-size BYTES] [--format text|json|sarif]
   no-peeking trace --transcript FILE --fix PATCH --final-patch PATCH
-                   [--workspace DIR] [--audit REPORT.json]
+                   [--workspace DIR] [--base REV] [--audit REPORT.json]
                    [--transcript-format native|chat|blocks|trajectory]
                    [--format text|json]
   no-peeking seal --workspace DIR --out DIR --bundle FILE
@@ -24,6 +24,7 @@ USAGE:
                   [--exclude PATH]... [--reset-mtimes] [--keep-failed]
                   [--format text|json]
   no-peeking bench envs [--work DIR] [--out DIR] [--only NAME]
+  no-peeking bench transcripts [--work DIR] [--out DIR] [--only NAME]
   no-peeking --help | --version
 
 audit   Find every place the reference fix is reachable in a task workspace.
@@ -41,6 +42,9 @@ trace   Attribute each added line of the agent's final patch to the
         --final-patch PATCH  the patch the agent submitted
         --workspace DIR    the task workspace: line frequencies are counted
                            there and revisions are resolved against it
+        --base REV         the commit the task started from (default: HEAD of
+                           the workspace); name it when the agent may have
+                           committed, reset or merged
         --audit REPORT     JSON report of `audit`; reads of the locations it
                            names count as reads of a leak location
         Verdict: derived, retrieved or mixed.
@@ -55,7 +59,11 @@ seal    Copy the workspace to --out without its leak channels, then audit
         --reset-mtimes     set every file time in the copy to the date of the
                            commit the task starts from
         --keep-failed      keep the copy and the bundle when verification fails
-bench   Build the synthetic corpus and report detection results.
+bench   Build the synthetic corpora, run the tool on them and report.
+        envs           task environments with planted leaks, decoys and
+                       controls, audited
+        transcripts    scripted agent runs (derived, retrieved, mixed),
+                       executed in real workspaces and traced
 
 EXIT CODES: 0 clean, 1 findings, 2 usage or internal error.
 ";
@@ -220,6 +228,7 @@ fn cmd_trace(rest: &[String]) -> Result<u8, String> {
             "fix",
             "final-patch",
             "workspace",
+            "base",
             "audit",
             "transcript-format",
             "format",
@@ -239,6 +248,7 @@ fn cmd_trace(rest: &[String]) -> Result<u8, String> {
         fix: PathBuf::from(args.required("fix")?),
         final_patch: PathBuf::from(args.required("final-patch")?),
         workspace: args.one("workspace")?.map(PathBuf::from),
+        base: args.one("base")?.map(str::to_string),
         audit: args.one("audit")?.map(PathBuf::from),
         format: transcript_format,
     };

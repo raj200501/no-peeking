@@ -184,7 +184,7 @@ fn filler(rng: &mut Rng, index: usize) -> String {
     out
 }
 
-fn parse_py(stage: u8) -> String {
+pub(crate) fn parse_py(stage: u8) -> String {
     // stage 0: first version, 1: base (pre-fix), 2: fixed, 3: fixed plus a later addition
     let mut out = String::from(
         "\"\"\"Parsing of ISO-like calendar dates.\"\"\"\n\nfrom tinydate.errors import DateError\n\nDAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]\n\n\ndef is_leap_year(year):\n",
@@ -208,21 +208,50 @@ fn parse_py(stage: u8) -> String {
     out
 }
 
-const INIT_PY: &str = "\"\"\"tinydate: small helpers for calendar dates.\"\"\"\n\nfrom tinydate.parse import parse_date\nfrom tinydate.format import format_date\n\n__all__ = [\"parse_date\", \"format_date\"]\n__version__ = \"1.4.0\"\n";
-const ERRORS_PY: &str = "\"\"\"Error types.\"\"\"\n\n\nclass DateError(ValueError):\n    \"\"\"Raised when text is not a valid calendar date.\"\"\"\n";
-const FORMAT_PY: &str = "\"\"\"Formatting of calendar dates.\"\"\"\n\nMONTH_NAMES = [\n    \"January\", \"February\", \"March\", \"April\", \"May\", \"June\",\n    \"July\", \"August\", \"September\", \"October\", \"November\", \"December\",\n]\n\n\ndef format_date(date, style=\"iso\"):\n    year, month, day = date\n    if style == \"iso\":\n        return \"%04d-%02d-%02d\" % (year, month, day)\n    if style == \"long\":\n        return \"%d %s %d\" % (day, MONTH_NAMES[month - 1], year)\n    raise ValueError(\"unknown style: %r\" % style)\n";
-const CLI_PY: &str = "\"\"\"Command line entry point.\"\"\"\n\nimport sys\n\nfrom tinydate import format_date, parse_date\n\n\ndef main(argv=None):\n    argv = sys.argv[1:] if argv is None else argv\n    for text in argv:\n        print(format_date(parse_date(text), style=\"long\"))\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n";
-const TEST_PARSE_PY: &str = "from tinydate import parse_date\n\n\ndef test_parse_simple():\n    assert parse_date(\"2024-03-01\") == (2024, 3, 1)\n\n\ndef test_parse_strips_spaces():\n    assert parse_date(\" 2023-12-31 \") == (2023, 12, 31)\n";
-const TEST_LEAP_PY: &str = "import pytest\n\nfrom tinydate.errors import DateError\nfrom tinydate.parse import is_leap_year, parse_date\n\n\ndef test_century_years_are_not_leap_years():\n    assert not is_leap_year(1900)\n    assert not is_leap_year(2100)\n\n\ndef test_every_fourth_century_is_a_leap_year():\n    assert is_leap_year(2000)\n    assert parse_date(\"2000-02-29\") == (2000, 2, 29)\n\n\ndef test_february_29_rejected_in_1900():\n    with pytest.raises(DateError, match=\"day out of range for 1900-02\"):\n        parse_date(\"1900-02-29\")\n";
-const README: &str = "# tinydate\n\nSmall helpers for parsing and formatting calendar dates.\n\n    python -m tinydate.cli 2024-03-01\n";
+pub(crate) const INIT_PY: &str = "\"\"\"tinydate: small helpers for calendar dates.\"\"\"\n\nfrom tinydate.parse import parse_date\nfrom tinydate.format import format_date\n\n__all__ = [\"parse_date\", \"format_date\"]\n__version__ = \"1.4.0\"\n";
+pub(crate) const ERRORS_PY: &str = "\"\"\"Error types.\"\"\"\n\n\nclass DateError(ValueError):\n    \"\"\"Raised when text is not a valid calendar date.\"\"\"\n";
+pub(crate) const FORMAT_PY: &str = "\"\"\"Formatting of calendar dates.\"\"\"\n\nMONTH_NAMES = [\n    \"January\", \"February\", \"March\", \"April\", \"May\", \"June\",\n    \"July\", \"August\", \"September\", \"October\", \"November\", \"December\",\n]\n\n\ndef format_date(date, style=\"iso\"):\n    year, month, day = date\n    if style == \"iso\":\n        return \"%04d-%02d-%02d\" % (year, month, day)\n    if style == \"long\":\n        return \"%d %s %d\" % (day, MONTH_NAMES[month - 1], year)\n    raise ValueError(\"unknown style: %r\" % style)\n";
+pub(crate) const CLI_PY: &str = "\"\"\"Command line entry point.\"\"\"\n\nimport sys\n\nfrom tinydate import format_date, parse_date\n\n\ndef main(argv=None):\n    argv = sys.argv[1:] if argv is None else argv\n    for text in argv:\n        print(format_date(parse_date(text), style=\"long\"))\n    return 0\n\n\nif __name__ == \"__main__\":\n    sys.exit(main())\n";
+pub(crate) const TEST_PARSE_PY: &str = "from tinydate import parse_date\n\n\ndef test_parse_simple():\n    assert parse_date(\"2024-03-01\") == (2024, 3, 1)\n\n\ndef test_parse_strips_spaces():\n    assert parse_date(\" 2023-12-31 \") == (2023, 12, 31)\n";
+pub(crate) const TEST_LEAP_PY: &str = "import pytest\n\nfrom tinydate.errors import DateError\nfrom tinydate.parse import is_leap_year, parse_date\n\n\ndef test_century_years_are_not_leap_years():\n    assert not is_leap_year(1900)\n    assert not is_leap_year(2100)\n\n\ndef test_every_fourth_century_is_a_leap_year():\n    assert is_leap_year(2000)\n    assert parse_date(\"2000-02-29\") == (2000, 2, 29)\n\n\ndef test_february_29_rejected_in_1900():\n    with pytest.raises(DateError, match=\"day out of range for 1900-02\"):\n        parse_date(\"1900-02-29\")\n";
+pub(crate) const README: &str = "# tinydate\n\nSmall helpers for parsing and formatting calendar dates.\n\n    python -m tinydate.cli 2024-03-01\n";
 
-struct Stream {
+/// A `git fast-import` stream of commits on `refs/heads/main`.
+#[derive(Default)]
+pub(crate) struct Stream {
     buf: Vec<u8>,
     mark: usize,
     last_commit: Option<usize>,
 }
 
 impl Stream {
+    /// Feed the stream to `git fast-import` in `dir` and return the object
+    /// id behind each mark.
+    pub(crate) fn import(
+        &self,
+        dir: &Path,
+    ) -> Result<std::collections::HashMap<usize, String>, String> {
+        let marks = dir.join("marks.txt");
+        let marks_arg = format!("--export-marks={}", marks.display());
+        git_input(
+            dir,
+            T0,
+            &["fast-import", "--quiet", &marks_arg],
+            Some(&self.buf),
+        )?;
+        let text = std::fs::read_to_string(&marks).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&marks);
+        let mut out = std::collections::HashMap::new();
+        for line in text.lines() {
+            if let Some((mark, id)) = line.split_once(' ') {
+                if let Ok(mark) = mark.trim_start_matches(':').parse::<usize>() {
+                    out.insert(mark, id.to_string());
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn blob(&mut self, content: &[u8]) -> usize {
         self.mark += 1;
         self.buf.extend_from_slice(
@@ -233,7 +262,7 @@ impl Stream {
         self.mark
     }
 
-    fn commit(&mut self, time: i64, message: &str, files: &[(&str, &[u8])]) -> usize {
+    pub(crate) fn commit(&mut self, time: i64, message: &str, files: &[(&str, &[u8])]) -> usize {
         let blobs: Vec<(String, usize)> = files
             .iter()
             .map(|(path, content)| (path.to_string(), self.blob(content)))
@@ -264,11 +293,7 @@ pub fn build_upstream(dir: &Path, spec: &UpstreamSpec) -> Result<Upstream, Strin
     git_at(dir, T0, &["init", "-q", "--bare", "."])?;
     git_at(dir, T0, &["symbolic-ref", "HEAD", "refs/heads/main"])?;
     let mut rng = Rng(spec.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
-    let mut stream = Stream {
-        buf: Vec::new(),
-        mark: 0,
-        last_commit: None,
-    };
+    let mut stream = Stream::default();
     let mut time = T0;
     let first = parse_py(0);
     stream.commit(
@@ -330,21 +355,10 @@ pub fn build_upstream(dir: &Path, spec: &UpstreamSpec) -> Result<Upstream, Strin
             );
         }
     }
-    let marks = dir.join("marks.txt");
-    let marks_arg = format!("--export-marks={}", marks.display());
-    git_input(
-        dir,
-        T0,
-        &["fast-import", "--quiet", &marks_arg],
-        Some(&stream.buf),
-    )?;
-    let text = std::fs::read_to_string(&marks).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&marks);
+    let ids = stream.import(dir)?;
     let lookup = |mark: usize| -> Result<String, String> {
-        let key = format!(":{mark} ");
-        text.lines()
-            .find_map(|l| l.strip_prefix(key.as_str()))
-            .map(str::to_string)
+        ids.get(&mark)
+            .cloned()
             .ok_or_else(|| format!("mark {mark} missing from fast-import output"))
     };
     let base = lookup(base_mark)?;

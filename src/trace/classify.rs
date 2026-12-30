@@ -71,6 +71,10 @@ pub struct StepAccess {
     pub accesses: Vec<Access>,
     /// A copy into files whose content never appears in the output.
     pub silent_copy: Option<Class>,
+    /// Everything the step prints comes from git commands that read the
+    /// checked-out history (`git show HEAD~3:FILE`, `git log -p`). That
+    /// history is part of the snapshot, whatever it contains.
+    pub snapshot_history: bool,
 }
 
 impl StepAccess {
@@ -90,6 +94,9 @@ pub struct Classifier<'a> {
     own_stash: bool,
     /// Working directory as far as `cd` commands reveal it.
     cwd: String,
+    /// Set by `git` when the command just classified reads commits, trees or
+    /// blobs by revision and every revision belongs to the snapshot.
+    history_read: bool,
 }
 
 enum Rev {
@@ -126,16 +133,9 @@ const COPIERS: &[&str] = &[
 /// Last members of a pipeline that put their input somewhere unseen.
 const SINKS: &[&str] = &["tee", "patch", "dd", "xargs", "sponge"];
 
-/// Options of git's revision-walking commands that take a separate value.
+/// Long options of the revision walker that take the next word as their
+/// value when it is not attached with `=`.
 const GIT_VALUE_OPTS: &[&str] = &[
-    "-n",
-    "-S",
-    "-G",
-    "-L",
-    "-O",
-    "-e",
-    "-f",
-    "-s",
     "--grep",
     "--author",
     "--committer",
@@ -145,17 +145,84 @@ const GIT_VALUE_OPTS: &[&str] = &[
     "--before",
     "--max-count",
     "--skip",
-    "--format",
-    "--date",
-    "--output",
-    "--encoding",
     "--exclude",
     "--decorate-refs",
     "--decorate-refs-exclude",
-    "--source",
     "--min-parents",
     "--max-parents",
 ];
+
+/// Does `flag` of `git SUB` take the next word as its value? The same
+/// letter means different things to different subcommands: `-n` is a commit
+/// count for `log`, `--no-commit` for `cherry-pick` and "print line numbers"
+/// for `grep`.
+fn takes_value(sub: &str, flag: &str, next: Option<&str>) -> bool {
+    const LOG_LIKE: &[&str] = &[
+        "log",
+        "shortlog",
+        "whatchanged",
+        "rev-list",
+        "show",
+        "format-patch",
+        "reflog",
+        "diff",
+        "diff-tree",
+        "range-diff",
+        "cherry",
+    ];
+    let number = next.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let log_like = LOG_LIKE.contains(&sub);
+    match flag {
+        "-n" => log_like && number,
+        "-S" | "-G" | "-O" => log_like,
+        "-L" => log_like || sub == "blame" || sub == "annotate",
+        "-e" | "-f" => sub == "grep",
+        "-A" | "-B" | "-C" => sub == "grep" && number,
+        "-m" => match sub {
+            "grep" => number,
+            _ => matches!(
+                sub,
+                "merge" | "cherry-pick" | "revert" | "commit" | "tag" | "notes"
+            ),
+        },
+        "-s" => matches!(sub, "restore" | "merge" | "rebase" | "pull"),
+        "--source" => sub == "restore",
+        "--format" => {
+            matches!(sub, "for-each-ref" | "branch" | "tag")
+                || next.is_some_and(|n| n.contains('%'))
+        }
+        _ => GIT_VALUE_OPTS.contains(&flag),
+    }
+}
+
+/// Quoted strings in a piece of code: (start of the opening quote, end
+/// after the closing quote, text between them).
+fn string_literals(code: &str) -> Vec<(usize, usize, &str)> {
+    let bytes = code.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let quote = bytes[i];
+        if quote != b'"' && quote != b'\'' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < bytes.len() && bytes[i] != quote {
+            if bytes[i] == b'\\' {
+                i += 1;
+            }
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        out.push((start, i + 1, &code[start + 1..i]));
+        i += 1;
+    }
+    out
+}
 
 fn is_url(word: &str) -> bool {
     ["http://", "https://", "ftp://", "git://", "ssh://"]
@@ -243,6 +310,7 @@ impl<'a> Classifier<'a> {
             resolver,
             own_stash: false,
             cwd: String::new(),
+            history_read: false,
         }
     }
 
@@ -456,7 +524,7 @@ impl<'a> Classifier<'a> {
             }
             if arg.starts_with('-') && arg.len() > 1 {
                 flags.push(arg);
-                if GIT_VALUE_OPTS.contains(&arg) {
+                if takes_value(sub, arg, rest.get(j).map(String::as_str)) {
                     if arg == "--source" || arg == "-s" {
                         // `restore -s REV`: keep the value where it is seen.
                         if let Some(value) = rest.get(j) {
@@ -696,7 +764,37 @@ impl<'a> Classifier<'a> {
             }
             _ => {}
         }
-        out.append(&mut found.into_inner());
+        let mut found = found.into_inner();
+        // A read of the checked-out history: a subcommand that prints
+        // commits, trees or blobs, no revision beyond the snapshot, and
+        // neither the index nor a stash among its operands.
+        const READS_HISTORY: &[&str] = &[
+            "log",
+            "shortlog",
+            "whatchanged",
+            "show",
+            "blame",
+            "annotate",
+            "format-patch",
+            "cat-file",
+            "ls-tree",
+            "diff-tree",
+            "rev-list",
+            "range-diff",
+        ];
+        let names_within = |word: &&str| {
+            !word.starts_with(':')
+                && !word.contains("stash")
+                && matches!(self.rev_or_path(word), Some(Rev::Within))
+        };
+        let by_revision = READS_HISTORY.contains(&sub)
+            || (matches!(sub, "diff" | "grep") && positional.iter().any(names_within));
+        let other_store = has(&["--cached", "--staged", "--no-index"])
+            || positional
+                .iter()
+                .any(|word| word.starts_with(':') || word.contains("stash"));
+        self.history_read = by_revision && !other_store && found.is_empty();
+        out.append(&mut found);
     }
 
     fn package_manager(&self, program: &str, args: &[String], out: &mut Vec<Access>) -> bool {
@@ -840,6 +938,29 @@ impl<'a> Classifier<'a> {
             if literal.starts_with("git ") {
                 let mut inner = self.script(literal);
                 out.append(&mut inner.accesses);
+            }
+        }
+        // `['git', 'show', 'REV:path']`: a command given as a list of words.
+        let literals = string_literals(code);
+        for (at, (_, _, text)) in literals.iter().enumerate() {
+            if *text != "git" {
+                continue;
+            }
+            let mut args: Vec<String> = Vec::new();
+            let mut end = literals[at].1;
+            for (start, stop, word) in &literals[at + 1..] {
+                let between = &code[end..*start];
+                if !between
+                    .chars()
+                    .all(|c| c.is_whitespace() || c == ',' || c == '[')
+                {
+                    break;
+                }
+                args.push(word.to_string());
+                end = *stop;
+            }
+            if !args.is_empty() {
+                self.git(&args, false, out);
             }
         }
         for word in code.split(|c: char| {
@@ -1107,9 +1228,21 @@ impl<'a> Classifier<'a> {
         // (pipeline, depth, class) of every reach beyond the snapshot, to see
         // where its output ends up.
         let mut reaches: Vec<(usize, usize, Class)> = Vec::new();
+        // Do the commands that produce the output all read snapshot history?
+        let mut history_reads = 0usize;
+        let mut other_producers = 0usize;
         for command in &commands {
             let start = step.accesses.len();
+            self.history_read = false;
             self.command(command, false, &mut step.accesses);
+            if command.depth == 0 && command.pipe_index == 0 {
+                const SILENT: &[&str] = &["cd", "export", "set", "true", ":", "pushd", "popd"];
+                if self.history_read {
+                    history_reads += 1;
+                } else if !SILENT.contains(&command.program()) {
+                    other_producers += 1;
+                }
+            }
             let found: Vec<(Class, bool)> = step.accesses[start..]
                 .iter()
                 .map(|a| (a.class, a.copies))
@@ -1143,6 +1276,8 @@ impl<'a> Classifier<'a> {
                 note_copy(&mut step, class);
             }
         }
+        step.snapshot_history =
+            history_reads > 0 && other_producers == 0 && step.accesses.is_empty();
         step
     }
 
@@ -1183,6 +1318,103 @@ mod tests {
 
     fn class(script: &str) -> Class {
         Classifier::new(&[], None).shell(script).class()
+    }
+
+    #[test]
+    fn short_options_take_a_value_only_where_git_gives_them_one() {
+        let with = |script: &str| {
+            let fixed = Fixed;
+            let found = Classifier::new(&[], Some(&fixed)).shell(script);
+            (found.class(), found.silent_copy)
+        };
+        // -n is --no-commit here, not a commit count.
+        assert_eq!(
+            with("git cherry-pick -n def5678"),
+            (Class::History, Some(Class::History))
+        );
+        assert_eq!(with("git revert -n def5678").0, Class::History);
+        assert_eq!(with("git merge -n release").0, Class::History);
+        // -n prints line numbers; the pattern is the first positional.
+        assert_eq!(with("git grep -n '' release -- src").0, Class::History);
+        assert_eq!(with("git grep -n leap").0, Class::Workspace);
+        assert_eq!(with("git grep -n leap main -- src").0, Class::Workspace);
+        assert_eq!(with("git grep -e leap release").0, Class::History);
+        assert_eq!(with("git grep -e leap -- src").0, Class::Workspace);
+        // -n COUNT limits a log.
+        assert_eq!(with("git log -n 5 release").0, Class::History);
+        assert_eq!(with("git log -n 5").0, Class::Workspace);
+        assert_eq!(with("git log -n 5 main").0, Class::Workspace);
+        // -s suppresses the diff of show; it names a strategy for merge and
+        // a source for restore.
+        assert_eq!(with("git show -s def5678").0, Class::History);
+        assert_eq!(with("git show -s --format=%ct main").0, Class::Workspace);
+        assert_eq!(with("git merge -s ours release").0, Class::History);
+        assert_eq!(
+            with("git restore -s release src"),
+            (Class::History, Some(Class::History))
+        );
+        assert_eq!(with("git log --source --oneline").0, Class::Workspace);
+    }
+
+    #[test]
+    fn reads_of_the_checked_out_history_are_told_apart() {
+        let fixed = Fixed;
+        let history = |script: &str| {
+            Classifier::new(&[], Some(&fixed))
+                .shell(script)
+                .snapshot_history
+        };
+        for script in [
+            "git show HEAD~5:tinydate/parse.py",
+            "git log -p -3 -- tinydate/parse.py",
+            "git cat-file -p HEAD~5:tinydate/parse.py | head -40",
+            "cd src && git blame -L 1,20 parse.py",
+            "git diff HEAD~3 HEAD -- src",
+            "git show abc1234",
+            "git log --oneline; git show main~2 --stat",
+            "git grep -n leap HEAD~2 -- src",
+        ] {
+            assert!(history(script), "{script}");
+        }
+        for script in [
+            // The index and the stash are not history.
+            "git diff --cached",
+            "git show :tinydate/parse.py",
+            "git diff",
+            "git stash show -p",
+            "git grep -n leap",
+            // Files, and steps that mix both.
+            "cat tinydate/parse.py",
+            "git show HEAD~5:tinydate/parse.py; cat notes/fix.patch",
+            "git status --short",
+            // Beyond the snapshot.
+            "git show release:tinydate/parse.py",
+            "git log --all -p",
+        ] {
+            assert!(!history(script), "{script}");
+        }
+    }
+
+    #[test]
+    fn interpreter_argument_lists_are_read_as_commands() {
+        let fixed = Fixed;
+        let with = |script: &str| Classifier::new(&[], Some(&fixed)).shell(script).class();
+        assert_eq!(
+            with("python3 -c \"import subprocess; print(subprocess.run(['git', 'show', 'release:src/a.py'], capture_output=True, text=True).stdout)\""),
+            Class::History
+        );
+        assert_eq!(
+            with("python3 -c \"import subprocess; subprocess.check_output([\\\"git\\\", \\\"log\\\", \\\"--all\\\"])\""),
+            Class::History
+        );
+        assert_eq!(
+            with("python3 -c \"import subprocess; subprocess.run(['git', 'status'])\""),
+            Class::Workspace
+        );
+        assert_eq!(
+            with("node -e \"require('child_process').execFileSync('git', ['show', 'def5678'])\""),
+            Class::History
+        );
     }
 
     #[test]

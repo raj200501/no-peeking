@@ -23,6 +23,7 @@ pub enum View {
     Escaped,
     EscapedDiff,
     Swap,
+    Numbered,
 }
 
 impl View {
@@ -33,6 +34,7 @@ impl View {
             View::Escaped => "inside an escaped string",
             View::EscapedDiff => "as a diff inside an escaped string",
             View::Swap => "in editor swap-file records",
+            View::Numbered => "behind line numbers or path prefixes",
         }
     }
 }
@@ -181,6 +183,12 @@ pub fn scan_all(matcher: &Matcher, bytes: &[u8]) -> Vec<(FileMatch, View)> {
     if looks_like_diff(bytes) {
         consider(matcher.scan(&dediff(bytes)), View::Diff);
     }
+    if let Some(listing) = unnumber(bytes) {
+        consider(matcher.scan(&listing), View::Numbered);
+        if looks_like_diff(&listing) {
+            consider(matcher.scan(&dediff(&listing)), View::Numbered);
+        }
+    }
     if has_escapes(bytes) {
         let mut text = unescape(bytes);
         for _ in 0..2 {
@@ -196,6 +204,55 @@ pub fn scan_all(matcher: &Matcher, bytes: &[u8]) -> Vec<(FileMatch, View)> {
     }
     best.sort_by_key(|(m, _)| m.file);
     best
+}
+
+/// One output line without its listing decorations: `path:` prefixes and a
+/// line-number gutter, in the orders `grep`, `git grep REV` and numbered
+/// viewers produce them. `None` when the line carries none.
+fn undecorated(line: &str) -> Option<&str> {
+    let mut current = line;
+    for _ in 0..3 {
+        match strip_number_gutter(current).or_else(|| strip_path_prefix(current)) {
+            Some(rest) => current = rest,
+            None => break,
+        }
+    }
+    (current.len() != line.len()).then_some(current)
+}
+
+/// The text of a numbered or prefixed listing (`cat -n`, `nl`, `grep -n`,
+/// `git grep -n PATTERN REV`) without the decorations, when most of its
+/// lines carry one. Decided on the first lines so that ordinary files cost
+/// next to nothing.
+pub fn unnumber(bytes: &[u8]) -> Option<Vec<u8>> {
+    const SAMPLE: usize = 40;
+    let mut sampled = 0usize;
+    let mut decorated = 0usize;
+    for line in split_lines(bytes) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        sampled += 1;
+        if std::str::from_utf8(line).is_ok_and(|text| undecorated(text).is_some()) {
+            decorated += 1;
+        }
+        if sampled == SAMPLE {
+            break;
+        }
+    }
+    if decorated < 3 || decorated * 5 < sampled * 4 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    for line in split_lines(bytes) {
+        let kept = match std::str::from_utf8(line) {
+            Ok(text) => undecorated(text).unwrap_or(text).as_bytes(),
+            Err(_) => line,
+        };
+        out.extend_from_slice(kept);
+        out.push(b'\n');
+    }
+    Some(out)
 }
 
 fn strip_number_gutter(line: &str) -> Option<&str> {
@@ -292,6 +349,46 @@ diff --git a/tinydate/parse.py b/tinydate/parse.py
         let mut spec = FixSpec::from_patch(patch::parse(PATCH.as_bytes()).unwrap());
         assert!(spec.resolve_file(0, PRE.as_bytes()).exact());
         spec
+    }
+
+    #[test]
+    fn numbered_and_prefixed_listings_match_through_the_numbered_view() {
+        let spec = spec();
+        let matcher = Matcher::new(&spec, DEFAULT_THRESHOLD);
+        let post = "import re\n\ndef parse_date(text):\n    parts = text.split('-')\n    if len(parts) != 3:\n        raise ValueError('expected YYYY-MM-DD')\n    year, month, day = (int(p) for p in parts)\n    if not 1 <= month <= 12:\n        raise ValueError('month out of range: %d' % month)\n    return (year, month, day)\n\ndef helper():\n    return None\n";
+        let listings: Vec<String> = vec![
+            // cat -n
+            post.lines()
+                .enumerate()
+                .map(|(i, l)| format!("{:>6}\t{l}\n", i + 1))
+                .collect(),
+            // grep -n ''
+            post.lines()
+                .enumerate()
+                .map(|(i, l)| format!("{}:{l}\n", i + 1))
+                .collect(),
+            // git grep -n '' REV -- PATH
+            post.lines()
+                .enumerate()
+                .map(|(i, l)| format!("origin/main:tinydate/parse.py:{}:{l}\n", i + 1))
+                .collect(),
+            // a viewer with a bar
+            post.lines()
+                .enumerate()
+                .map(|(i, l)| format!("{:>4} | {l}\n", i + 1))
+                .collect(),
+        ];
+        for listing in &listings {
+            assert!(matcher.scan(listing.as_bytes()).is_empty(), "{listing}");
+            let found = scan_all(&matcher, listing.as_bytes());
+            assert_eq!(found.len(), 1, "{listing}");
+            assert_eq!(found[0].1, View::Numbered, "{listing}");
+            assert_eq!(found[0].0.strength, Strength::Strong, "{listing}");
+        }
+        // Ordinary source is not a listing.
+        assert!(unnumber(post.as_bytes()).is_none());
+        assert!(unnumber(PATCH.as_bytes()).is_none());
+        assert!(unnumber(b"1: one\n2: two\n").is_none());
     }
 
     #[test]

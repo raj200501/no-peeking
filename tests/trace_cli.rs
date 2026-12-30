@@ -300,6 +300,57 @@ fn an_audit_report_names_the_locations() {
 }
 
 #[test]
+fn a_named_base_commit_survives_a_moved_head() {
+    let c = case("trace-base");
+    // The agent moved HEAD onto the upstream tip before the transcript ends.
+    fixture::git_at(
+        &c.ws,
+        c.up.base_time,
+        &["checkout", "-q", "--detach", &c.up.tip],
+    )
+    .unwrap();
+    let events = vec![
+        Event::Task("Century years are treated as leap years.".into()),
+        Event::Shell(
+            format!("git log --oneline -3 {}", &c.up.fix[..12]),
+            "abc Fix".into(),
+        ),
+        Event::Shell("python -m pytest -q".into(), "3 passed".into()),
+    ];
+    let transcript = c.dir.join("moved.jsonl");
+    std::fs::write(&transcript, native(&events)).unwrap();
+    let ws = c.ws.to_string_lossy().into_owned();
+
+    // Judged against the moved HEAD, the fix commit is ordinary history.
+    let (_, moved, _) = trace(&c, &transcript, &["--workspace", &ws]);
+    assert_eq!(
+        moved["flagged_steps"].as_array().unwrap().len(),
+        0,
+        "{moved}"
+    );
+
+    // Judged against the commit the task started from, it is not.
+    let (_, based, _) = trace(&c, &transcript, &["--workspace", &ws, "--base", &c.up.base]);
+    let flagged = based["flagged_steps"].as_array().unwrap();
+    assert_eq!(flagged.len(), 1, "{based}");
+    assert_eq!(flagged[0]["class"], "history");
+
+    let (code, _, stderr) = trace(
+        &c,
+        &transcript,
+        &["--workspace", &ws, "--base", "no-such-rev"],
+    );
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("--base no-such-rev is not a commit"),
+        "{stderr}"
+    );
+    let (code, _, stderr) = trace(&c, &transcript, &["--base", &c.up.base]);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("--base needs --workspace"), "{stderr}");
+}
+
+#[test]
 fn usage_and_input_errors_exit_with_two() {
     let case = case("it-trace-errors");
     let missing = case.dir.join("missing.jsonl");

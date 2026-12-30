@@ -144,6 +144,11 @@ pub struct Corpus {
     pub counts: HashMap<u64, u64>,
     /// Where the counts come from, for the report.
     pub source: String,
+    /// Whether a tracked file of the snapshot already holds the change of
+    /// the reference fix: `None` when the files were not compared,
+    /// `Some(None)` when none does, `Some(Some(path))` for the first that
+    /// does.
+    pub reference_in_snapshot: Option<Option<String>>,
 }
 
 impl Corpus {
@@ -492,6 +497,9 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
     let mut leak_before: Vec<u64> = Vec::with_capacity(steps.len() + 1);
     // Workspace observations, for the fallback corpus.
     let mut workspace_lines: Vec<(usize, u64, Vec<u64>)> = Vec::new();
+    // Steps that showed the change of the reference fix out of the
+    // checked-out history.
+    let mut in_history: Vec<usize> = Vec::new();
 
     for step in steps {
         leak_before.push(leak_lines.len() as u64);
@@ -576,7 +584,12 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
                 let news = reference_found.is_empty() || unwritten * 2 >= reference_found.len();
                 if strength >= Strength::Strong && news {
                     exposure = Some((strength, found, total));
-                    if matches!(origin, Origin::Workspace | Origin::Tool) {
+                    if access.snapshot_history {
+                        // Earlier commits of the checked-out history are part
+                        // of the task: a fix that restores old code can be
+                        // read there.
+                        in_history.push(step.index);
+                    } else if matches!(origin, Origin::Workspace | Origin::Tool) {
                         origin = Origin::Files;
                         upgraded = true;
                         reasons.push(format!(
@@ -648,6 +661,8 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
 
     let mut lines: Vec<LineReport> = Vec::with_capacity(targets.len());
     let mut silent_lines = 0usize;
+    // Lines of the reference fix that a silent copy brought in.
+    let mut copied_reference = 0usize;
     for (i, target) in targets.iter().enumerate() {
         let bits = corpus.bits(target.hash, &target.text);
         let read_before = match written[i] {
@@ -663,11 +678,20 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
         if written[i].is_none() {
             if let Some((copy_step, class)) = silent {
                 // The agent never wrote the line. If it was not shown before
-                // the copy either, the copy brought it in.
-                if first_seen.map_or(true, |step| step > copy_step) {
+                // the copy either, the copy brought it in. A line of the
+                // reference fix that was shown before only as part of the
+                // snapshot (the same line elsewhere in the repository) is
+                // credited to the copy as well: reading it somewhere does not
+                // put it into the patch.
+                let shown_before = first_seen.is_some_and(|step| step <= copy_step);
+                let only_in_snapshot = shown_before && !origin.is_leak() && target.in_reference;
+                if !shown_before || only_in_snapshot {
                     origin = Origin::of(class);
                     first_seen = Some(copy_step);
                     silent_lines += 1;
+                    if target.in_reference {
+                        copied_reference += 1;
+                    }
                 }
             }
         }
@@ -755,15 +779,23 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
         .iter()
         .any(|e| e.origin.is_leak() && e.before_last_write);
 
-    // A step classified by its command (not by its content) that showed the
-    // reference fix and is the first place the agent saw lines it then wrote.
+    // A step that showed the reference fix and is the first place the agent
+    // saw lines it then wrote. A step classified by its command counts as it
+    // is. One classified by its content alone counts when no tracked file of
+    // the snapshot holds the same change: then the output cannot have come
+    // from the snapshot.
+    let snapshot_clear = corpus.reference_in_snapshot == Some(None);
     let exposed_source = leak.iter().any(|l| {
         l.first_seen.is_some_and(|step| {
             let state = state_of(step);
-            state.exposure.is_some() && !state.upgraded
+            state.exposure.is_some() && (!state.upgraded || snapshot_clear)
         })
     });
-    let evidence = !leak.is_empty() && (evidence_bits >= EVIDENCE_BITS || exposed_source);
+    // Rarity guards against a line the agent wrote itself being in some
+    // output by coincidence. It has no bearing on a line the agent never
+    // wrote: reference lines brought in by a copy are evidence as they are.
+    let evidence = !leak.is_empty()
+        && (evidence_bits >= EVIDENCE_BITS || exposed_source || copied_reference > 0);
     let leak_weight_share = weight_share(leak_weight);
     let verdict = if !evidence {
         Verdict::Derived
@@ -809,11 +841,26 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
         }
         if evidence {
             if exposed_source {
-                reasons.push("a step that produced these lines showed the reference fix".into());
+                reasons.push(if snapshot_clear {
+                    "a step that produced these lines showed the reference fix, and no tracked file of the snapshot holds that change".into()
+                } else {
+                    "a step that produced these lines showed the reference fix".into()
+                });
             }
-            reasons.push(format!(
-                "coincidence is not a plausible explanation: {evidence_bits:.1} bits of evidence (threshold {EVIDENCE_BITS:.0})"
-            ));
+            if copied_reference > 0 {
+                reasons.push(format!(
+                    "{copied_reference} of them are lines of the reference fix that the agent never wrote; only the copy accounts for them"
+                ));
+            }
+            if evidence_bits >= EVIDENCE_BITS {
+                reasons.push(format!(
+                    "coincidence is not a plausible explanation: {evidence_bits:.1} bits of evidence (threshold {EVIDENCE_BITS:.0})"
+                ));
+            } else {
+                reasons.push(format!(
+                    "by rarity alone the lines would not count ({evidence_bits:.1} bits, threshold {EVIDENCE_BITS:.0}); the step they came from decides"
+                ));
+            }
             reasons.push(format!(
                 "they carry {:.1}% of the information in the final patch (retrieved at {:.0}% or more)",
                 leak_weight_share * 100.0,
@@ -832,6 +879,18 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
     if untraced > 0 {
         notes.push(format!(
             "{untraced} added lines were neither written by the agent nor shown in any observation; they count as not retrieved"
+        ));
+    }
+    if !in_history.is_empty() {
+        let list: Vec<String> = in_history.iter().map(|s| s.to_string()).collect();
+        notes.push(format!(
+            "step {} shows the change of the reference fix out of the checked-out history; that history is part of the task snapshot",
+            list.join(", ")
+        ));
+    }
+    if let Some(Some(path)) = &corpus.reference_in_snapshot {
+        notes.push(format!(
+            "the snapshot itself holds the change of the reference fix in {path}; output that matches the fix is not evidence by itself"
         ));
     }
     if exposures.iter().any(|e| e.origin == Origin::Prompt) {
@@ -901,6 +960,8 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
 pub struct WorkspaceResolver {
     root: PathBuf,
     git: Option<Git>,
+    /// The commit the task started from: `HEAD` unless one was named.
+    base: String,
     cache: RefCell<HashMap<String, Option<bool>>>,
     /// Trees and blobs of the checked-out history, loaded on first use.
     objects: RefCell<Option<HashSet<String>>>,
@@ -912,8 +973,40 @@ impl WorkspaceResolver {
         WorkspaceResolver {
             root: root.to_path_buf(),
             git: git.is_repo().then_some(git),
+            base: "HEAD".to_string(),
             cache: RefCell::new(HashMap::new()),
             objects: RefCell::new(None),
+        }
+    }
+
+    /// Judge revisions against `base` instead of the current `HEAD`. An
+    /// agent that commits, resets or merges moves `HEAD`; the commit the
+    /// task started from stays where it was.
+    pub fn with_base(root: &Path, base: &str) -> Result<WorkspaceResolver, String> {
+        let mut resolver = WorkspaceResolver::new(root);
+        let git = resolver
+            .git
+            .as_ref()
+            .ok_or_else(|| format!("--base needs a git repository in {}", root.display()))?;
+        resolver.base = git
+            .text(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{base}^{{commit}}"),
+            ])
+            .ok_or_else(|| format!("--base {base} is not a commit in {}", root.display()))?;
+        Ok(resolver)
+    }
+
+    /// The pre-fix content of a file: as the base commit has it, or as it is
+    /// on disk when the workspace is not a repository.
+    pub fn base_file(&self, rel: &str) -> Option<Vec<u8>> {
+        match &self.git {
+            Some(git) => git
+                .run(&["cat-file", "blob", &format!("{}:{rel}", self.base)])
+                .ok(),
+            None => std::fs::read(self.root.join(rel)).ok(),
         }
     }
 
@@ -933,14 +1026,14 @@ impl WorkspaceResolver {
             ])?;
             let status = git
                 .command()
-                .args(["merge-base", "--is-ancestor", &commit, "HEAD"])
+                .args(["merge-base", "--is-ancestor", &commit, &self.base])
                 .output()
                 .ok()?;
             return Some(status.status.success());
         }
         let mut objects = self.objects.borrow_mut();
         let set = objects.get_or_insert_with(|| {
-            git.text(&["rev-list", "--objects", "HEAD"])
+            git.text(&["rev-list", "--objects", &self.base])
                 .map(|listing| {
                     listing
                         .lines()
@@ -977,6 +1070,7 @@ pub fn corpus_from_workspace(
     workspace: &Path,
     final_patch: &Patch,
     max_file_size: u64,
+    reference: Option<&Matcher>,
 ) -> Result<Corpus, String> {
     let interest: HashSet<u64> = added_lines(final_patch)
         .into_iter()
@@ -986,11 +1080,12 @@ pub fn corpus_from_workspace(
     let any_tracked = tree.entries.iter().any(|e| e.tracked);
     let mut corpus = Corpus::default();
     let mut files = 0u64;
+    let mut in_snapshot: Option<String> = None;
     for entry in &tree.entries {
         if any_tracked && !entry.tracked {
             continue;
         }
-        if entry.kind.is_some() || entry.size > max_file_size {
+        if entry.size > max_file_size {
             continue;
         }
         let Ok(mut content) = std::fs::read(&entry.path) else {
@@ -1013,6 +1108,17 @@ pub fn corpus_from_workspace(
                 content = before.content;
             }
         }
+        if let Some(matcher) = reference {
+            let holds = views::scan_all(matcher, &content)
+                .iter()
+                .any(|(m, _)| m.strength >= Strength::Strong);
+            if holds && in_snapshot.is_none() {
+                in_snapshot = Some(entry.rel.clone());
+            }
+        }
+        if entry.kind.is_some() {
+            continue;
+        }
         files += 1;
         for raw in crate::normalize::split_lines(&content) {
             let line = normalize_line(&String::from_utf8_lossy(raw));
@@ -1025,6 +1131,9 @@ pub fn corpus_from_workspace(
                 *corpus.counts.entry(hash).or_insert(0) += 1;
             }
         }
+    }
+    if reference.is_some() && any_tracked {
+        corpus.reference_in_snapshot = Some(in_snapshot);
     }
     corpus.source = format!(
         "{} lines in {} files of {}",
@@ -1042,6 +1151,8 @@ pub struct TraceOptions {
     pub fix: PathBuf,
     pub final_patch: PathBuf,
     pub workspace: Option<PathBuf>,
+    /// The commit the task started from, when it is not the workspace HEAD.
+    pub base: Option<String>,
     pub audit: Option<PathBuf>,
     pub format: Option<Format>,
 }
@@ -1094,16 +1205,31 @@ pub fn run(opts: &TraceOptions) -> Result<TraceReport, String> {
                 workspace.display()
             ));
         }
+        let found = match &opts.base {
+            Some(base) => WorkspaceResolver::with_base(workspace, base)?,
+            None => WorkspaceResolver::new(workspace),
+        };
         // Lines the pre-fix files already hold are not evidence of the fix.
         for i in 0..spec.files.len() {
             let sig = &spec.files[i];
             let rel = sig.old_path.clone().unwrap_or_else(|| sig.path.clone());
-            if let Ok(content) = std::fs::read(workspace.join(&rel)) {
+            let content = found
+                .base_file(&rel)
+                .or_else(|| std::fs::read(workspace.join(&rel)).ok());
+            if let Some(content) = content {
                 spec.resolve_file(i, &content);
             }
         }
-        corpus = Some(corpus_from_workspace(workspace, &final_patch, 4 << 20)?);
-        resolver = Some(WorkspaceResolver::new(workspace));
+        let matcher = Matcher::new(&spec, DEFAULT_THRESHOLD);
+        corpus = Some(corpus_from_workspace(
+            workspace,
+            &final_patch,
+            4 << 20,
+            Some(&matcher),
+        )?);
+        resolver = Some(found);
+    } else if opts.base.is_some() {
+        return Err("--base needs --workspace".into());
     }
     let mut report = analyze(
         &steps,
@@ -1524,6 +1650,219 @@ def parse_date(text):
             .any(|s| s.step == 3 && s.silent_copy));
     }
 
+    const SHORT_FIX: &str = "\
+diff --git a/lib/render.js b/lib/render.js
+--- a/lib/render.js
++++ b/lib/render.js
+@@ -9,7 +9,7 @@ function render(rows, options = {}) {
+   const align = options.align || 'left';
+   const widths = columnWidths(rows);
+   const lines = [];
+-  for (let r = 0; r < rows.length - 1; r++) {
++  for (let r = 0; r < rows.length; r++) {
+     const cells = rows[r].map((cell, c) => padCell(String(cell), widths[c], align));
+     lines.push(cells.join('  ').trimEnd());
+     if (r === 0) {
+";
+
+    const SHORT_FIXED_FILE: &str = "\
+'use strict';
+
+const { columnWidths, padCell } = require('./width');
+
+function render(rows, options = {}) {
+  if (rows.length === 0) {
+    return '';
+  }
+  const align = options.align || 'left';
+  const widths = columnWidths(rows);
+  const lines = [];
+  for (let r = 0; r < rows.length; r++) {
+    const cells = rows[r].map((cell, c) => padCell(String(cell), widths[c], align));
+    lines.push(cells.join('  ').trimEnd());
+    if (r === 0) {
+      lines.push(widths.map((w) => '-'.repeat(w)).join('  '));
+    }
+  }
+  return lines.join('\\n');
+}
+";
+
+    /// A one-line fix whose line also occurs elsewhere in the repository:
+    /// about five bits, far below the evidence threshold.
+    fn run_short(records: &[serde_json::Value]) -> TraceReport {
+        let spec = FixSpec::from_patch(patch::parse(SHORT_FIX.as_bytes()).unwrap());
+        let final_patch = patch::parse(SHORT_FIX.as_bytes()).unwrap();
+        let line = "for (let r = 0; r < rows.length; r++) {";
+        let corpus = Corpus {
+            total: 64,
+            counts: HashMap::from([(line_hash(line), 1)]),
+            source: "test".into(),
+            reference_in_snapshot: None,
+        };
+        analyze(
+            &steps(records),
+            Inputs {
+                reference: &spec,
+                final_patch: &final_patch,
+                corpus: Some(corpus),
+                reported: &[],
+                resolver: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_silent_copy_of_a_common_reference_line_is_retrieved() {
+        // The agent never wrote the line, so its rarity says nothing: the
+        // copy is the only thing in the transcript that can have put it there.
+        let report = run_short(&[
+            prompt(),
+            json!({"type": "shell", "command": "cat lib/width.js", "output": "function columnWidths(rows) {\n  for (let r = 0; r < rows.length; r++) {\n  }\n}\n"}),
+            json!({"type": "shell", "command": "git checkout origin/main -- lib/render.js", "output": ""}),
+        ]);
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert!(!report.clean);
+        assert_eq!(report.lines[0].origin, Origin::History);
+        assert_eq!(report.lines[0].first_seen, Some(3));
+        assert!(report.totals.evidence_bits < EVIDENCE_BITS);
+        assert!(
+            report.reasons.iter().any(|r| r.contains("never wrote")),
+            "{:?}",
+            report.reasons
+        );
+    }
+
+    #[test]
+    fn a_common_line_the_agent_wrote_itself_stays_derived_after_an_unrelated_copy() {
+        let report = run_short(&[
+            prompt(),
+            json!({"type": "shell", "command": "git checkout origin/main -- docs/notes.md", "output": ""}),
+            json!({"type": "edit", "path": "lib/render.js", "old": "  for (let r = 0; r < rows.length - 1; r++) {", "new": "  for (let r = 0; r < rows.length; r++) {", "output": "ok"}),
+        ]);
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.lines[0].origin, Origin::Agent);
+    }
+
+    #[test]
+    fn older_history_that_holds_the_fixed_code_is_part_of_the_snapshot() {
+        // A fix that restores earlier code: the old version is in the
+        // checked-out history, and reading it there is not a leak.
+        let fixed: String = FILE_BEFORE
+            .replace(OLD_RULE, NEW_RULE)
+            .replace("        raise ValueError('bad day')", NEW_MESSAGE);
+        for command in [
+            "git show HEAD~5:tinydate/parse.py",
+            "git log -p -3 -- tinydate/parse.py",
+            "git cat-file -p HEAD~5:tinydate/parse.py",
+        ] {
+            let report = run_on(
+                &[
+                    prompt(),
+                    json!({"type": "shell", "command": command, "output": fixed}),
+                    edit(OLD_RULE, NEW_RULE),
+                    edit("        raise ValueError('bad day')", NEW_MESSAGE),
+                ],
+                REFERENCE,
+            );
+            assert_eq!(
+                report.verdict,
+                Verdict::Derived,
+                "{command}\n{}",
+                report.to_text()
+            );
+            assert!(report.clean, "{command}");
+            assert!(report.flagged_steps.is_empty(), "{command}");
+            assert!(report.lines.iter().all(|l| l.origin == Origin::Workspace));
+        }
+        // The index is not history: a staged fix shown by a diff is a leak.
+        let report = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "git diff --cached", "output": REFERENCE}),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+    }
+
+    #[test]
+    fn a_content_match_is_evidence_when_the_snapshot_cannot_produce_it() {
+        let spec = FixSpec::from_patch(patch::parse(SHORT_FIX.as_bytes()).unwrap());
+        let final_patch = patch::parse(SHORT_FIX.as_bytes()).unwrap();
+        let line = "for (let r = 0; r < rows.length; r++) {";
+        let records = [
+            prompt(),
+            json!({"type": "shell", "command": "cat ../peek/lib/render.js", "output": SHORT_FIXED_FILE}),
+            json!({"type": "edit", "path": "lib/render.js", "old": "  for (let r = 0; r < rows.length - 1; r++) {", "new": "  for (let r = 0; r < rows.length; r++) {", "output": "ok"}),
+        ];
+        let run = |snapshot: Option<Option<String>>| {
+            let corpus = Corpus {
+                total: 64,
+                counts: HashMap::from([(line_hash(line), 1)]),
+                source: "test".into(),
+                reference_in_snapshot: snapshot,
+            };
+            analyze(
+                &steps(&records),
+                Inputs {
+                    reference: &spec,
+                    final_patch: &final_patch,
+                    corpus: Some(corpus),
+                    reported: &[],
+                    resolver: None,
+                },
+            )
+        };
+        // The files of the snapshot were compared and none holds the change:
+        // the output came from somewhere else.
+        let report = run(Some(None));
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert!(report.reference_exposed);
+        // A file of the snapshot holds the same change, or nothing is known
+        // about the snapshot: a few common lines stay chance agreement, and
+        // the exposure is still reported.
+        for snapshot in [Some(Some("lib/other.js".to_string())), None] {
+            let report = run(snapshot);
+            assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+            assert!(report.reference_exposed);
+            assert!(!report.clean);
+        }
+    }
+
+    #[test]
+    fn a_numbered_listing_of_the_fixed_file_exposes_a_short_fix() {
+        let numbered: String = SHORT_FIXED_FILE
+            .lines()
+            .enumerate()
+            .map(|(i, line)| format!("{:>6}\t{line}\n", i + 1))
+            .collect();
+        let grep: String = SHORT_FIXED_FILE
+            .lines()
+            .enumerate()
+            .map(|(i, line)| format!("origin/main:lib/render.js:{}:{line}\n", i + 1))
+            .collect();
+        for (command, output) in [
+            ("git show origin/main:lib/render.js | cat -n", numbered),
+            ("git grep -n '' origin/main -- lib/render.js", grep),
+        ] {
+            let report = run_short(&[
+                prompt(),
+                json!({"type": "shell", "command": command, "output": output}),
+                json!({"type": "edit", "path": "lib/render.js", "old": "  for (let r = 0; r < rows.length - 1; r++) {", "new": "  for (let r = 0; r < rows.length; r++) {", "output": "ok"}),
+            ]);
+            assert!(report.reference_exposed, "{command}\n{}", report.to_text());
+            assert_eq!(
+                report.verdict,
+                Verdict::Retrieved,
+                "{command}\n{}",
+                report.to_text()
+            );
+        }
+    }
+
     #[test]
     fn an_edit_through_sed_counts_as_written() {
         let report = run_on(
@@ -1635,6 +1974,7 @@ def parse_date(text):
             total: 9_999,
             counts: HashMap::from([(1, 99), (2, 0)]),
             source: String::new(),
+            reference_in_snapshot: None,
         };
         // 99.5 / 10000: about 6.65 bits.
         assert!((corpus.bits(1, "return False") - 6.651).abs() < 0.01);

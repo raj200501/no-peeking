@@ -2,6 +2,8 @@
 
 pub mod envs;
 pub mod fixture;
+pub mod tasks;
+pub mod transcripts;
 
 use crate::cli::Args;
 use crate::util::TempDir;
@@ -86,7 +88,7 @@ fn work_dir(args: &Args) -> Result<(PathBuf, Option<TempDir>), String> {
 /// `no-peeking bench ...`
 pub fn cli(rest: &[String]) -> Result<u8, String> {
     let Some(sub) = rest.first() else {
-        return Err("bench needs a subcommand: envs".into());
+        return Err("bench needs a subcommand: envs, transcripts".into());
     };
     let args = Args::parse(&rest[1..], &["work", "out", "only"], &[])?;
     args.no_positional()?;
@@ -105,6 +107,23 @@ pub fn cli(rest: &[String]) -> Result<u8, String> {
                     .map_err(|e| e.to_string())?;
             }
             Ok(if results.iter().all(|r| r.pass) { 0 } else { 1 })
+        }
+        "transcripts" => {
+            let (work, _guard) = work_dir(&args)?;
+            let results = transcripts::run(&work, args.one("only")?)?;
+            let table = transcripts::table(&results);
+            print!("{table}");
+            if let Some(out) = args.one("out")? {
+                std::fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
+                let json = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
+                std::fs::write(Path::new(out).join("transcripts.json"), json + "\n")
+                    .map_err(|e| e.to_string())?;
+                std::fs::write(Path::new(out).join("transcripts.md"), &table)
+                    .map_err(|e| e.to_string())?;
+            }
+            // A verdict that differs from the family is a result to report,
+            // not a failure of the run.
+            Ok(0)
         }
         other => Err(format!("unknown bench subcommand '{other}'")),
     }
