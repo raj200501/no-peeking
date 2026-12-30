@@ -1,0 +1,28 @@
+[package]
+name = "no-peeking"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "MIT"
+description = "Deterministic answer-leakage audit for coding benchmark workspaces and agent transcripts"
+repository = "https://github.com/raj200501/no-peeking"
+readme = "README.md"
+keywords = ["benchmark", "git", "audit", "evaluation"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["bench/results/real", "target"]
+
+[[bin]]
+name = "no-peeking"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+proptest = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

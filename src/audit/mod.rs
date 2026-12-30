@@ -1,0 +1,299 @@
+//! `audit`: find every place the reference fix is reachable in a workspace.
+//!
+//! Each channel is a module with one entry point,
+//! `run(&Ctx, &mut Sink) -> Result<(), String>`, registered in [`CHANNELS`].
+//! Adding a channel means adding a module and one line to that table.
+
+pub mod git;
+
+use crate::fix::{FixSpec, Matcher, DEFAULT_THRESHOLD};
+use crate::gitio::Git;
+use crate::model::{
+    AuditReport, Channel, Finding, FixFileSummary, FixSummary, SCHEMA_VERSION, TOOL_NAME,
+    TOOL_VERSION,
+};
+use crate::patch;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct AuditOptions {
+    pub workspace: PathBuf,
+    /// Reference fix as a unified diff.
+    pub fix_patch: Option<PathBuf>,
+    /// Reference fix as a commit id; resolved inside the workspace repository.
+    pub fix_commit: Option<String>,
+    /// Hidden tests as a unified diff; every file in it counts as a test.
+    pub tests_patch: Option<PathBuf>,
+    /// Unix seconds. Anything dated later is reported.
+    pub cutoff: Option<i64>,
+    /// Report leftover history, caches and leftovers even when their content
+    /// does not match the fix. This is the mode `seal` verifies with.
+    pub strict: bool,
+    /// Extra directories to scan with the files channel (caches outside the
+    /// workspace).
+    pub include: Vec<PathBuf>,
+    pub threshold: f64,
+    /// Blobs and files larger than this are not compared line by line.
+    pub max_file_size: u64,
+}
+
+impl AuditOptions {
+    pub fn new(workspace: impl Into<PathBuf>) -> AuditOptions {
+        AuditOptions {
+            workspace: workspace.into(),
+            fix_patch: None,
+            fix_commit: None,
+            tests_patch: None,
+            cutoff: None,
+            strict: false,
+            include: Vec::new(),
+            threshold: DEFAULT_THRESHOLD,
+            max_file_size: 8 * 1024 * 1024,
+        }
+    }
+}
+
+/// Where channels put what they find.
+#[derive(Debug, Default)]
+pub struct Sink {
+    pub findings: Vec<Finding>,
+    pub notes: Vec<String>,
+    pub stats: BTreeMap<String, u64>,
+}
+
+impl Sink {
+    pub fn push(&mut self, finding: Finding) {
+        self.findings.push(finding);
+    }
+
+    pub fn note(&mut self, note: impl Into<String>) {
+        let note = note.into();
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
+    pub fn stat(&mut self, key: &str, add: u64) {
+        *self.stats.entry(key.to_string()).or_insert(0) += add;
+    }
+}
+
+/// Everything a channel needs to know.
+pub struct Ctx<'a> {
+    pub workspace: &'a Path,
+    pub include: &'a [PathBuf],
+    pub fix: Option<&'a FixSpec>,
+    pub matcher: Option<&'a Matcher<'a>>,
+    pub cutoff: Option<i64>,
+    pub strict: bool,
+    pub max_file_size: u64,
+}
+
+type ChannelFn = fn(&Ctx, &mut Sink) -> Result<(), String>;
+
+/// The channel table. Order is the order of execution.
+pub const CHANNELS: &[(Channel, ChannelFn)] = &[(Channel::Git, git::run)];
+
+fn is_full_id(text: &str) -> bool {
+    (text.len() == 40 || text.len() == 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Build the fix signature from the options and the workspace.
+pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>, String), String> {
+    let git = Git::new(&opts.workspace);
+    let repo = git.is_repo();
+    let head = if repo {
+        git.text(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])
+    } else {
+        None
+    };
+    let mut source = Vec::new();
+    let mut patch_bytes: Option<Vec<u8>> = None;
+    if let Some(path) = &opts.fix_patch {
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("cannot read fix patch {}: {e}", path.display()))?;
+        patch_bytes = Some(bytes);
+        source.push("patch");
+    }
+    let mut commit_full: Option<String> = None;
+    if let Some(sha) = &opts.fix_commit {
+        source.push("commit");
+        let resolved = if repo {
+            git.text(&["rev-parse", "-q", "--verify", &format!("{sha}^{{commit}}")])
+        } else {
+            None
+        };
+        match resolved {
+            Some(full) => {
+                if patch_bytes.is_none() {
+                    let has_parent = git
+                        .text(&["rev-parse", "-q", "--verify", &format!("{full}^1")])
+                        .is_some();
+                    let parent = format!("{full}^1");
+                    let args: Vec<&str> = if has_parent {
+                        vec!["diff-tree", "-p", "--full-index", "-M", &parent, &full]
+                    } else {
+                        vec!["diff-tree", "-p", "--full-index", "--root", &full]
+                    };
+                    patch_bytes = Some(git.run(&args)?);
+                }
+                commit_full = Some(full);
+            }
+            None if is_full_id(sha) => {
+                commit_full = Some(sha.to_ascii_lowercase());
+                if patch_bytes.is_none() {
+                    sink.note(format!(
+                        "fix commit {sha} is not in the workspace object store and no patch was given: only the commit id is checked; pass --fix PATCH for content checks"
+                    ));
+                }
+            }
+            None => {
+                return Err(format!(
+                    "--fix-commit {sha} cannot be resolved in the workspace; give the full commit id or pass --fix PATCH"
+                ));
+            }
+        }
+    }
+    let mut test_start = usize::MAX;
+    let mut parsed = match &patch_bytes {
+        Some(bytes) => Some(patch::parse(bytes).map_err(|e| format!("fix patch: {e}"))?),
+        None => None,
+    };
+    if let Some(path) = &opts.tests_patch {
+        let bytes = std::fs::read(path)
+            .map_err(|e| format!("cannot read tests patch {}: {e}", path.display()))?;
+        let tests = patch::parse(&bytes).map_err(|e| format!("tests patch: {e}"))?;
+        let target = parsed.get_or_insert_with(patch::Patch::default);
+        test_start = target.files.len();
+        target.files.extend(tests.files);
+    }
+    let Some(parsed) = parsed else {
+        let spec = commit_full.map(FixSpec::id_only);
+        let label = if source.is_empty() {
+            "none".to_string()
+        } else {
+            source.join("+")
+        };
+        return Ok((spec, label));
+    };
+    if parsed.files.is_empty() && commit_full.is_none() {
+        return Err("the fix patch contains no file changes".into());
+    }
+    let mut spec = FixSpec::from_patch(parsed);
+    spec.commit = commit_full;
+    for index in 0..spec.files.len() {
+        if index >= test_start {
+            spec.files[index].is_test = true;
+        }
+        let sig = &spec.files[index];
+        if sig.binary {
+            continue;
+        }
+        let pre_path = sig.old_path.clone().unwrap_or_else(|| sig.path.clone());
+        let pre: Option<Vec<u8>> = if sig.new_file {
+            Some(Vec::new())
+        } else if head.is_some() {
+            git.run(&["cat-file", "blob", &format!("HEAD:{pre_path}")])
+                .ok()
+        } else {
+            std::fs::read(opts.workspace.join(&pre_path)).ok()
+        };
+        let Some(pre) = pre else {
+            sink.note(format!(
+                "{pre_path}: pre-fix file not found in the workspace; matching uses the patch alone"
+            ));
+            continue;
+        };
+        let exact = spec.resolve_file(index, &pre);
+        if !exact && !spec.files[index].deleted {
+            sink.note(format!(
+                "{pre_path}: the fix does not apply exactly to the checked-out version; the post-fix object id is unknown unless the patch carries a full index line"
+            ));
+        }
+        if spec.files[index].post_blob.is_none() && !spec.files[index].deleted {
+            if let Some(content) = &spec.files[index].post_content {
+                spec.files[index].post_blob = git.hash_object(content);
+            }
+        }
+    }
+    // With the id known and the object in the store, read the exact bytes.
+    if repo {
+        for sig in spec.files.iter_mut() {
+            if sig.post_content.is_none() {
+                if let Some(id) = &sig.post_blob {
+                    sig.post_content = git.run(&["cat-file", "blob", id]).ok();
+                }
+            }
+        }
+    }
+    Ok((Some(spec), source.join("+")))
+}
+
+/// Run every channel and assemble the report.
+pub fn run(opts: &AuditOptions) -> Result<AuditReport, String> {
+    if !opts.workspace.is_dir() {
+        return Err(format!(
+            "workspace {} is not a directory",
+            opts.workspace.display()
+        ));
+    }
+    let mut sink = Sink::default();
+    let (spec, source) = load_fix(opts, &mut sink)?;
+    let matcher = spec.as_ref().map(|s| Matcher::new(s, opts.threshold));
+    let ctx = Ctx {
+        workspace: &opts.workspace,
+        include: &opts.include,
+        fix: spec.as_ref(),
+        matcher: matcher.as_ref(),
+        cutoff: opts.cutoff,
+        strict: opts.strict,
+        max_file_size: opts.max_file_size,
+    };
+    for (_, channel) in CHANNELS {
+        channel(&ctx, &mut sink)?;
+    }
+    let mut findings = sink.findings;
+    findings.sort_by(|a, b| {
+        b.strength
+            .cmp(&a.strength)
+            .then(a.channel.cmp(&b.channel))
+            .then(a.rule.cmp(&b.rule))
+            .then(a.location.cmp(&b.location))
+    });
+    findings.dedup();
+    let fix = FixSummary {
+        source,
+        commit: spec.as_ref().and_then(|s| s.commit.clone()),
+        files: spec
+            .as_ref()
+            .map(|s| {
+                s.files
+                    .iter()
+                    .map(|f| FixFileSummary {
+                        path: f.path.clone(),
+                        added_lines: f.raw_added,
+                        significant_added_lines: f.added.len(),
+                        post_blob: f.post_blob.clone(),
+                        is_test: f.is_test,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+    };
+    Ok(AuditReport {
+        schema_version: SCHEMA_VERSION.into(),
+        tool: TOOL_NAME.into(),
+        tool_version: TOOL_VERSION.into(),
+        command: "audit".into(),
+        workspace: opts.workspace.to_string_lossy().into_owned(),
+        fix,
+        cutoff: opts.cutoff.map(crate::util::format_utc),
+        strict: opts.strict,
+        clean: findings.is_empty(),
+        summary: AuditReport::summarize(&findings),
+        findings,
+        stats: sink.stats,
+        notes: sink.notes,
+    })
+}
