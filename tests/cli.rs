@@ -22,3 +22,28 @@ fn a_reader_that_goes_away_is_not_a_crash() {
         assert!(stderr.contains("status=0"), "{args:?}: {stderr}");
     }
 }
+
+/// `no-peeking audit --help` is what a reader types first.
+#[test]
+fn help_after_a_command_prints_the_usage() {
+    for args in [
+        vec!["audit", "--help"],
+        vec!["trace", "-h"],
+        vec!["seal", "--help"],
+        vec!["bench", "--help"],
+        vec!["bench", "scale", "--help"],
+        vec!["audit", "--workspace", "nowhere", "--help"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_no-peeking"))
+            .args(&args)
+            .output()
+            .expect("the binary runs");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert!(
+            stdout.contains("no-peeking audit --workspace") && stdout.contains("no-peeking seal"),
+            "{args:?}: {stdout}"
+        );
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+    }
+}

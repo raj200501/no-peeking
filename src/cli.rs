@@ -323,6 +323,12 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         return Err("missing command".into());
     };
     let rest = &args[1..];
+    // `no-peeking audit --help`: the usage, whatever else is on the line.
+    let known = matches!(command.as_str(), "audit" | "trace" | "seal" | "bench");
+    if known && rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_out(USAGE)?;
+        return Ok(0);
+    }
     match command.as_str() {
         "-h" | "--help" | "help" => {
             print_out(USAGE)?;
