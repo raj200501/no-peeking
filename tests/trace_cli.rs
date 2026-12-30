@@ -454,3 +454,32 @@ fn a_final_patch_that_is_not_a_patch_is_an_input_error() {
     let (code, stderr) = run(&case.fix, &empty);
     assert_eq!(code, Some(0), "{stderr}");
 }
+
+#[test]
+fn a_byte_order_mark_is_not_part_of_the_transcript() {
+    let case = case("it-trace-bom");
+    // Editors on some systems save UTF-8 with a mark in front.
+    let marked = case.dir.join("marked.jsonl");
+    std::fs::write(
+        &marked,
+        format!("\u{feff}{}", native(&derived_events(&case))),
+    )
+    .unwrap();
+    let plain = case.dir.join("plain.jsonl");
+    std::fs::write(&plain, native(&derived_events(&case))).unwrap();
+    let (code, with_mark, stderr) = trace(&case, &marked, &[]);
+    let (plain_code, without, _) = trace(&case, &plain, &[]);
+    assert_eq!(code, plain_code, "{stderr}");
+    assert_eq!(with_mark["verdict"], without["verdict"]);
+    assert!(with_mark["verdict"].is_string(), "{with_mark}");
+
+    // An error in the transcript names the file it is in.
+    let bad = case.dir.join("broken.jsonl");
+    std::fs::write(&bad, "{\"type\": \"shell\"\n").unwrap();
+    let (code, _, stderr) = trace(&case, &bad, &[]);
+    assert_eq!(code, 2);
+    assert!(
+        stderr.contains("broken.jsonl") && stderr.contains("not JSON"),
+        "{stderr}"
+    );
+}

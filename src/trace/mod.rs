@@ -1256,7 +1256,15 @@ pub fn reported_paths(path: &Path) -> Result<Vec<String>, String> {
 pub fn run(opts: &TraceOptions) -> Result<TraceReport, String> {
     let text = std::fs::read_to_string(&opts.transcript)
         .map_err(|e| format!("cannot read transcript {}: {e}", opts.transcript.display()))?;
-    let (steps, format) = transcript::load(&text, opts.format)?;
+    // A byte order mark in front is not part of the first record.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let (steps, format) = transcript::load(text, opts.format).map_err(|e| {
+        format!(
+            "transcript {}: {}",
+            opts.transcript.display(),
+            e.strip_prefix("transcript ").unwrap_or(&e)
+        )
+    })?;
     if steps.is_empty() {
         return Err(format!(
             "no step could be read from transcript {} as {}; check --transcript-format",
