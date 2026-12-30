@@ -678,6 +678,23 @@ Choices where an alternative was reasonable, and what was picked:
     unseen lines is low; a short retrieved fix is then caught by the source
     or the silent-copy rule rather than by rarity.
 12. **Scenarios outside the design are reported, not removed.**
+13. **What cannot be examined is an error, not a clean result.** A `.git`
+    entry that git cannot open stops the audit with exit status 2: the
+    objects may still be on disk.
+14. **A patch that names a path outside the workspace is refused,** whether
+    the path is absolute or climbs with `..`; nothing outside is opened for
+    it.
+15. **A patch entry without a content change is left out** (headers without
+    a readable hunk, a change of mode, the rename of an unchanged file),
+    and a `--fix` or `--tests` file in which nothing remains is refused.
+    For `trace --final-patch` an empty file stands for a run that changed
+    nothing; text without a file change is refused.
+16. **A reader that closes the pipe is not an error.** The write is given
+    up and the exit status stays what the report says. The signal is not
+    set back to its default for the whole process, because a git child
+    that goes away would then end the tool without a message.
+17. **A `bench --only` name that no case has is an error,** so that a
+    mistyped name cannot replace a result file by an empty one.
 
 ## Known limits
 

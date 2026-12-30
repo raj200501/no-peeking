@@ -22,8 +22,19 @@ First version. Not tagged; there are no release binaries yet.
   five real repositories; results are committed under `bench/results`, and
   the test suite fails when the tables of the generated corpora are not
   what the code prints.
+* Input handling, each case from a failing test: a `--cutoff` date the
+  calendar does not have, an object that is not a commit as `--fix-commit`,
+  a repository git cannot open, patch paths that leave the workspace, patch
+  entries without a content change, a `--tests` or `--final-patch` file
+  that is not a patch and an unknown `bench --only` name are refused with a
+  message and exit status 2; `--help` after a command prints the usage, a
+  transcript with a byte order mark is read, and a reader that closes the
+  pipe is not an error. The choices are listed in `docs/DESIGN.md`.
 * Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`.
-* Checks: `scripts/release-check.sh` runs the README quickstart, the format
+* Checks: `scripts/property-sweep.sh` runs the property tests over a range
+  of seeds, and `tests/docs.rs` checks the links, anchors, file names and
+  tables of the Markdown files and the width of the README code blocks.
+  `scripts/release-check.sh` runs the README quickstart, the format
   check, the lints, the test suite and a bench smoke run on a fresh clone.
   The CI workflow runs the format check, the lints, the tests, the bench
   smoke run and the demo on every push, builds with the oldest supported
