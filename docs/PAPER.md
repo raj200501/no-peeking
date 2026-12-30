@@ -164,7 +164,9 @@ exit status 0. All nine are kept in the corpus and in the table.
 ### 3.3 Held-out scenarios
 
 These scenarios were written after the rules were frozen. The table is
-their first run; no rule, scenario or label was changed afterwards.
+their first run; no rule, scenario or label was changed in response to it.
+Rules were changed later for cases neither corpus has, and the current
+rules print the same table.
 
 <!-- results:heldout.md:begin -->
 | family | transcripts | verdict as expected | accuracy | exit status 1 | share of final patch first seen in a leak channel (min / median / max) | same, weighted by line information |

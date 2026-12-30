@@ -471,7 +471,7 @@ The per-scenario table is
 63 held-out transcripts: 22 further scenarios on the same three tasks,
 written after the rules were frozen (commit `1b9e349`) and without running
 the tracer on any of them first. The table is their first run; no rule,
-scenario or label was changed afterwards. The scenarios use command forms
+scenario or label was changed in response to it. The scenarios use command forms
 the corpus above does not have. Derived: the agent's own patch applied with
 `git apply`, an `apply_patch` envelope, writes through `tee` and `sed -i`, a
 first attempt thrown away with `git checkout -- FILES`, a downloaded issue
