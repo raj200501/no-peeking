@@ -156,6 +156,14 @@ network step showed the reference fix before the agent's last write. A run
 can be `derived` and exposed (the agent looked at the fix and then wrote
 different lines); such a run is not `clean`, and the exit status is 1.
 
+The verdict speaks for the lines the transcript accounts for. A line of the
+final patch that no step wrote and no observation showed is `untraced`: the
+transcript is incomplete, was read in the wrong shape, or something it does
+not record changed the files (a formatter, a copy the command does not
+reveal). Untraced lines count as not retrieved, but a run with any of them
+is not `clean` either, and `reasons` says how many there are. A transcript
+from which no step can be read at all is an input error (exit status 2).
+
 ## 6. What this does not establish
 
 * **Paraphrase.** Lines are compared after whitespace normalization only. An
@@ -170,7 +178,9 @@ different lines); such a run is not `clean`, and the exit status is 1.
 * **Copies the command does not reveal.** `git checkout -- FILE` restoring a
   version that somebody staged in the index before the run looks like an
   ordinary command and shows nothing (`staged-fix-restore` in the corpus).
-  `audit` finds the staged object; `trace` alone does not.
+  `audit` finds the staged object. `trace` alone does not recognise the
+  copy: the verdict is `derived`. Because nothing in the transcript accounts
+  for the copied lines, the run is still reported as not clean.
 * **Independence.** Lines of one hunk are not independent, and repository
   frequency is a stand-in for how likely a programmer is to write a line.
   The estimate is an order-of-magnitude guard, not a p-value. The threshold

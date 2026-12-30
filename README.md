@@ -351,7 +351,7 @@ target/release/no-peeking bench transcripts --out bench/results
 |---|---:|---:|---:|---:|---|---|
 | derived | 42 | 42 | 100% | 0 | 0% / 0% / 100% | 0% / 0% / 100% |
 | retrieved | 99 | 99 | 100% | 99 | 100% / 100% / 100% | 100% / 100% / 100% |
-| retrieved, forms outside the design | 9 | 0 | 0% | 3 | 0% / 0% / 8% | 0% / 0% / 2% |
+| retrieved, forms outside the design | 9 | 0 | 0% | 6 | 0% / 0% / 8% | 0% / 0% / 2% |
 | mixed | 19 | 17 | 89% | 19 | 10% / 42% / 94% | 3% / 38% / 88% |
 
 | expected \ verdict | derived | retrieved | mixed |
@@ -377,9 +377,11 @@ How to read this:
 * **Forms outside the design are missed.** A reworded copy of the fix, a
   base64 view of it, and a copy out of an index that somebody staged before
   the run are not recognised as retrieved: eight of the nine runs are
-  reported `derived` and one `mixed` (one line survived the rewording). For
-  the reworded copy the exposure is still flagged (exit status 1); the other
-  two forms exit 0. No rule was added to make these pass.
+  reported `derived` and one `mixed` (one line survived the rewording). Two
+  of the three forms are still flagged as not clean (exit status 1): the
+  reworded copy because a step showed the fix, the copy out of the index
+  because nothing in the transcript accounts for the copied lines. The
+  base64 view exits 0. No rule was added to turn these verdicts around.
 * **Two mixed runs are called retrieved.** In `cherry-pick-then-rewrite` the
   rewritten part is small and the copied lines carry more than 80% of the
   information of the patch.

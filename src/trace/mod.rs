@@ -877,8 +877,15 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
         .filter(|l| l.origin == Origin::Untraced)
         .count();
     if untraced > 0 {
+        // The verdict speaks for the lines the transcript accounts for. A
+        // patch with lines it does not account for is not a clean run: the
+        // transcript is incomplete, or something it does not record changed
+        // the files.
+        reasons.push(format!(
+            "the transcript does not account for {untraced} of the {total_lines} added lines: no step wrote them and no observation showed them"
+        ));
         notes.push(format!(
-            "{untraced} added lines were neither written by the agent nor shown in any observation; they count as not retrieved"
+            "{untraced} added lines were neither written by the agent nor shown in any observation; they count as not retrieved, and the run is not reported as clean"
         ));
     }
     if !in_history.is_empty() {
@@ -933,7 +940,7 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
         },
         verdict,
         reference_exposed,
-        clean: verdict == Verdict::Derived && !reference_exposed,
+        clean: verdict == Verdict::Derived && !reference_exposed && untraced == 0,
         reasons,
         totals: Totals {
             final_lines: total_lines,
@@ -1189,7 +1196,17 @@ pub fn run(opts: &TraceOptions) -> Result<TraceReport, String> {
     let text = std::fs::read_to_string(&opts.transcript)
         .map_err(|e| format!("cannot read transcript {}: {e}", opts.transcript.display()))?;
     let (steps, format) = transcript::load(&text, opts.format)?;
+    if steps.is_empty() {
+        return Err(format!(
+            "no step could be read from transcript {} as {}; check --transcript-format",
+            opts.transcript.display(),
+            format.as_str()
+        ));
+    }
     let reference = read_patch(&opts.fix, "reference fix")?;
+    if reference.files.is_empty() {
+        return Err("the fix patch contains no file changes".into());
+    }
     let final_patch = read_patch(&opts.final_patch, "final patch")?;
     let mut spec = FixSpec::from_patch(reference);
     let reported = match &opts.audit {
@@ -1476,6 +1493,42 @@ def parse_date(text):
 
     fn edit(old: &str, new: &str) -> serde_json::Value {
         json!({"type": "edit", "path": "tinydate/parse.py", "old": old, "new": new, "output": "ok"})
+    }
+
+    #[test]
+    fn lines_the_transcript_does_not_account_for_make_the_run_not_clean() {
+        // The agent reads the file and reports success. Nothing in the
+        // transcript writes or shows the lines of the final patch.
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                json!({"type": "message", "text": "Fixed."}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.totals.untraced, 5);
+        assert!(!report.clean, "{}", report.to_text());
+        assert!(
+            report
+                .reasons
+                .iter()
+                .any(|r| r.contains("does not account for")),
+            "{:?}",
+            report.reasons
+        );
+        // One line written, the others unaccounted for: still not clean.
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.totals.untraced, 4);
+        assert!(!report.clean, "{}", report.to_text());
     }
 
     #[test]

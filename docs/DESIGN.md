@@ -274,9 +274,10 @@ output in this mode. Strict findings are weak by definition.
 
 0 clean, 1 at least one finding of any strength, 2 usage or internal error.
 A weak finding still returns 1: the conservative reading of "clean" is
-"nothing to look at". For `trace`, 1 means a verdict other than `derived`, or
-a run in which a history, files or network step showed the reference fix
-before the agent's last write.
+"nothing to look at". For `trace`, 1 means a verdict other than `derived`, a
+run in which a history, files or network step showed the reference fix
+before the agent's last write, or a final patch with lines that the
+transcript does not account for.
 
 ## trace
 
@@ -356,7 +357,11 @@ The procedure and its formulas are in METHOD.md. The decisions behind it:
   showed before. The earliest silent copy takes them. This is coarse when a
   run has several copies; see the limits.
 * **`clean` is stricter than `derived`.** A run that looked at the fix and
-  then wrote different lines is `derived` and not clean.
+  then wrote different lines is `derived` and not clean. So is a run whose
+  final patch has lines that no step wrote and no observation showed: the
+  verdict covers only what the transcript accounts for, and a transcript
+  read in the wrong shape would otherwise pass every run as `derived`. A
+  transcript with no readable step at all is rejected (exit status 2).
 
 ### Hazards that were found and fixed while building the transcript corpus
 
@@ -496,7 +501,11 @@ produced it without being right.
   the accuracy of a tool that has seen these scenarios. The scenarios marked
   "outside the design" (a reworded copy, a base64 view, a copy out of a
   staged index) were kept failing on purpose: they show where the method
-  stops, and no rule was added to make them pass.
+  stops, and no rule was added to turn their verdicts around. One rule that
+  was added later for another reason (a patch with lines the transcript does
+  not account for is not clean; it came out of feeding `trace` a transcript
+  in the wrong shape) now flags the copy out of the staged index with exit
+  status 1. Its verdict is still `derived`.
 * Two mixed scenarios are reported `retrieved` (`cherry-pick-then-rewrite` on
   two tasks): the rewritten part is small, and the copied part carries more
   than 80% of the information. The table reports them as misses.
@@ -540,8 +549,10 @@ Choices where an alternative was reasonable, and what was picked:
    holds the fix, instead of deleting installed packages on its own.
 7. **seal keeps file times** unless told otherwise.
 8. **seal never overwrites** an existing output directory or bundle.
-9. **trace calls a run clean only when it is derived and nothing showed the
-   fix.**
+9. **trace calls a run clean only when it is derived, nothing showed the
+   fix, and the transcript accounts for every added line of the patch.** A
+   formatter that rewrites the agent's lines after the last edit therefore
+   produces an exit status of 1; the report says why.
 10. **trace does not reclassify reads of the checked-out history by
     content.** The cost is a missed case when the snapshot's own history
     holds the fix and the agent copies it from there; `audit` reports that

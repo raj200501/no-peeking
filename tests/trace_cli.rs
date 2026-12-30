@@ -372,6 +372,32 @@ fn usage_and_input_errors_exit_with_two() {
     let (code, _, _) = trace(&case, &ok, &["--workspace", "/nonexistent/dir"]);
     assert_eq!(code, 2);
 
+    // A transcript read in the wrong shape has no steps: that is an input
+    // error, not a run that derived its patch.
+    let (code, _, stderr) = trace(&case, &ok, &["--transcript-format", "chat"]);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(stderr.contains("no step"), "{stderr}");
+
+    // A reference fix without changes cannot be compared with anything.
+    let empty = case.dir.join("empty.patch");
+    std::fs::write(&empty, "").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_no-peeking"))
+        .arg("trace")
+        .arg("--transcript")
+        .arg(&ok)
+        .arg("--fix")
+        .arg(&empty)
+        .arg("--final-patch")
+        .arg(&case.fix)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        text(&output.stderr).contains("no file changes"),
+        "{}",
+        text(&output.stderr)
+    );
+
     // Text output is the default and names the verdict on its first line.
     let output = Command::new(env!("CARGO_BIN_EXE_no-peeking"))
         .arg("trace")

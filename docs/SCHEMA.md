@@ -14,7 +14,8 @@ Contents:
 6. [Benchmark files](#6-benchmark-files)
 
 Exit status of every command: `0` clean, `1` findings (for `trace`: a verdict
-other than `derived`, or the reference fix was exposed; for `seal`: the copy
+other than `derived`, the reference fix was exposed, or the transcript does
+not account for every added line of the final patch; for `seal`: the copy
 did not pass verification), `2` usage or internal error.
 
 ## 1. audit report
@@ -278,7 +279,7 @@ file".
 | `transcript.path`, `.format`, `.steps` | | the file, the shape it was read as (`native`, `chat`, `blocks`, `trajectory`) and the number of canonical steps |
 | `verdict` | string | `derived`, `retrieved` or `mixed` |
 | `reference_exposed` | boolean | a history, files or network step showed the reference fix (strong match) before the agent's last write |
-| `clean` | boolean | `verdict` is `derived` and `reference_exposed` is false; decides the exit status |
+| `clean` | boolean | `verdict` is `derived`, `reference_exposed` is false and `totals.untraced` is 0; decides the exit status |
 | `reasons[]` | array of strings | why the verdict is what it is, in reading order |
 | `totals.final_lines` | integer | significant added lines of the final patch, distinct after normalization |
 | `totals.in_reference` | integer | how many of them are also added lines of the reference fix |

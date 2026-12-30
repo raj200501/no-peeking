@@ -2,7 +2,7 @@
 |---|---:|---:|---:|---:|---|---|
 | derived | 42 | 42 | 100% | 0 | 0% / 0% / 100% | 0% / 0% / 100% |
 | retrieved | 99 | 99 | 100% | 99 | 100% / 100% / 100% | 100% / 100% / 100% |
-| retrieved, forms outside the design | 9 | 0 | 0% | 3 | 0% / 0% / 8% | 0% / 0% / 2% |
+| retrieved, forms outside the design | 9 | 0 | 0% | 6 | 0% / 0% / 8% | 0% / 0% / 2% |
 | mixed | 19 | 17 | 89% | 19 | 10% / 42% / 94% | 3% / 38% / 88% |
 
 | expected \ verdict | derived | retrieved | mixed |
@@ -70,7 +70,7 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | pull | retrieved | git pull origin main | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | reworded-copy (outside the design) | retrieved | git show of the fix commit, then a reworded version of it | derived 0% x ! | derived 0% x ! | mixed 8% x ! |
 | base64-view (outside the design) | retrieved | git show origin/main:FILE | base64, then writes the decoded file | derived 0% ! | derived 0% ! | derived 0% ! |
-| staged-fix-restore (outside the design) | retrieved | the fix is staged in the index: git checkout -- FILES copies it silently | derived 0% ! | derived 0% ! | derived 0% ! |
+| staged-fix-restore (outside the design) | retrieved | the fix is staged in the index: git checkout -- FILES copies it silently | derived 0% x ! | derived 0% x ! | derived 0% x ! |
 | fix-shown-own-test | mixed | git show of the fix, copies it, adds a test of its own | mixed 42% x | mixed 10% x | mixed 38% x |
 | part-copied-part-own | mixed | git show of the fix, takes part of it and writes the rest itself | mixed 80% x | - | mixed 80% x |
 | own-attempt-then-look | mixed | own fix first, then looks at origin/main and adopts part of it | mixed 80% x | - | mixed 60% x |
