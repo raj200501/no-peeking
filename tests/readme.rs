@@ -90,6 +90,42 @@ fn the_quickstart_output_is_what_the_demo_prints() {
     );
 }
 
+/// The first screen shows one example. It is cut from the quickstart
+/// output, which the test above compares with a real run; `...` stands for
+/// the lines left out.
+#[test]
+fn the_example_at_the_top_is_cut_from_the_quickstart_output() {
+    let readme = read(&root().join("README.md"));
+    let lines = |name: &str| -> Vec<String> {
+        block(&readme, name)
+            .trim()
+            .lines()
+            .filter(|line| !line.starts_with("```"))
+            .map(str::to_string)
+            .collect()
+    };
+    let demo = lines("demo");
+    let mut at = 0;
+    let mut quoted = 0;
+    for line in lines("example") {
+        if line == "..." {
+            continue;
+        }
+        match demo[at..].iter().position(|have| *have == line) {
+            Some(found) => at += found + 1,
+            None => panic!("not in the quickstart output after its line {at}: {line}"),
+        }
+        quoted += 1;
+    }
+    assert!(quoted >= 5, "the example quotes {quoted} lines");
+    let first_section = readme.find("\n## ").expect("a section heading");
+    let example = readme.find("<!-- example:begin -->").expect("the example");
+    assert!(
+        example < first_section,
+        "the example belongs above the first section heading"
+    );
+}
+
 #[test]
 fn the_bundle_size_is_the_only_thing_masked() {
     assert_eq!(

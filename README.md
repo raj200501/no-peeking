@@ -8,6 +8,32 @@ judgment comes with evidence a reviewer can check by hand: an object id, the
 matched lines, the step of the transcript, and a command that repeats the
 observation without the tool.
 
+<!-- example:begin -->
+```text
+$ no-peeking audit --workspace task --fix fix.patch --tests tests.patch
+no-peeking audit: 3 finding(s) (2 definitive, 1 strong, 0 weak) in task
+...
+[definitive] git git.post-fix-blob
+  an object identical to the post-fix version of tinydate/parse.py is in the object store
+  location: blob d5e9fb7e94096a2ee96f60ac121472522a4cfb68 (tinydate/parse.py), reachable from refs, not from HEAD
+  evidence: hash (id d5e9fb7e94096a2ee96f60ac121472522a4cfb68; fix file tinydate/parse.py)
+  verify:   git -C task cat-file -p d5e9fb7e94096a2ee96f60ac121472522a4cfb68
+...
+result: NOT CLEAN
+(exit status 1)
+```
+<!-- example:end -->
+
+The example is the first step of the [quickstart](#quickstart), which runs
+all three commands on a small project in under a minute. The measured
+results are under [Benchmarks](#benchmarks):
+[planted task environments](#corpus-a-task-environments),
+[scripted transcripts](#corpus-b-transcripts),
+[held-out scenarios](#corpus-b-held-out-scenarios),
+[run time against repository size](#run-time-against-repository-size) and
+[real repositories](#real-repositories). The limits are under
+[What it does not cover](#what-it-does-not-cover).
+
 Cursor's research team has published an analysis of this problem, which
 told retrieved fixes from derived ones with a language-model auditor over
 transcripts and recommended isolating git history before a run; no-peeking
