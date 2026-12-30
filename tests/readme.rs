@@ -262,3 +262,36 @@ fn corpus_sizes_in_the_readme_are_those_of_the_results() {
         "README.md does not say \"{expected}\""
     );
 }
+
+/// The report quotes the same files: every row of its tables is a row of
+/// the committed results.
+#[test]
+fn the_report_quotes_rows_of_the_committed_results() {
+    let root = root();
+    let report = read(&root.join("docs/PAPER.md"));
+    for (name, least) in [
+        ("envs.md", 9),
+        ("transcripts.md", 12),
+        ("heldout.md", 11),
+        ("scale.md", 6),
+    ] {
+        let results = read(&root.join("bench/results").join(name));
+        let known: HashSet<&str> = results.lines().map(str::trim_end).collect();
+        let quoted: Vec<&str> = block(&report, &format!("results:{name}"))
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+            .collect();
+        for line in &quoted {
+            assert!(
+                known.contains(line),
+                "docs/PAPER.md quotes a line that is not in bench/results/{name}:\n{line}"
+            );
+        }
+        assert!(
+            quoted.len() >= least,
+            "docs/PAPER.md quotes {} lines of {name}, expected at least {least}",
+            quoted.len()
+        );
+    }
+}

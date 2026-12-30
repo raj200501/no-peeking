@@ -37,10 +37,13 @@ results are under [Benchmarks](#benchmarks):
 [real repositories](#real-repositories). The limits are under
 [What it does not cover](#what-it-does-not-cover).
 
-Cursor's research team has published an analysis of this problem, which
-told retrieved fixes from derived ones with a language-model auditor over
-transcripts and recommended isolating git history before a run; no-peeking
-makes the same judgments deterministically, without a model in the loop.
+Cursor's research team has published
+[an analysis of this problem](https://cursor.com/blog/reward-hacking-coding-benchmarks),
+which told retrieved fixes from derived ones with a language-model auditor
+over transcripts and recommended isolating git history before a run;
+no-peeking makes the same judgments deterministically, without a model in
+the loop. A short technical report on the tool and its evaluation is in
+[docs/PAPER.md](docs/PAPER.md).
 
 ## The problem
 
@@ -791,7 +794,6 @@ Not done yet:
   `GIT_DIR` is not taken for the task's own history;
 * decoding base64 and hex in observations;
 * zip64, bzip2 and xz archives;
-* a technical report in the form of a paper;
 * a test for every documented option of every command;
 * known defects: the run time of `trace` grows faster than linearly with
   the number of history commands inside one shell step; some error messages
