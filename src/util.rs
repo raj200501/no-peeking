@@ -116,6 +116,11 @@ pub fn parse_time(text: &str) -> Result<i64, String> {
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return Err(bad());
     }
+    // 30 February would be counted on into March: a day the month does not
+    // have is not a date.
+    if civil_from_days(days_from_civil(y, m, d)) != (y, m, d) {
+        return Err(bad());
+    }
     let day_start = days_from_civil(y, m, d) * 86_400;
     if rest.is_empty() {
         return Ok(day_start + 86_399);
@@ -134,6 +139,9 @@ pub fn parse_time(text: &str) -> Result<i64, String> {
         }
         let hours = digits(&zone[..2]).ok_or_else(bad)?;
         let minutes = digits(&zone[2..]).ok_or_else(bad)?;
+        if hours > 23 || minutes > 59 {
+            return Err(bad());
+        }
         (rest[..pos].trim_end(), sign * (hours * 3600 + minutes * 60))
     } else {
         (rest, 0)
@@ -213,6 +221,24 @@ mod tests {
         ] {
             assert!(parse_time(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_day_the_month_does_not_have_is_not_a_date() {
+        for bad in [
+            "2024-02-30",
+            "2023-02-29",
+            "2024-04-31",
+            "2024-02-31T00:00:00Z",
+            "2024-01-01T00:00:00+99:00",
+            "2024-01-01T00:00:00+01:75",
+        ] {
+            assert!(parse_time(bad).is_err(), "{bad}");
+        }
+        // The leap day and the widest real offsets are dates.
+        assert_eq!(parse_time("2024-02-29").unwrap(), 1_709_164_800 + 86_399);
+        assert!(parse_time("2024-01-01T00:00:00+14:00").is_ok());
+        assert!(parse_time("2024-01-01T00:00:00-12:00").is_ok());
     }
 
     #[test]
