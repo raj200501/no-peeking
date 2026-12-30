@@ -45,7 +45,7 @@ Every step gets one class (`src/trace/classify.rs`):
 | class | the step |
 |---|---|
 | `history` | reads git history beyond the checked-out commit: a revision that `HEAD` does not reach, `--all`, a reflog, a stash, an object by id, a pseudo-ref, a commit found by its message (`:/text`), a file inside `.git` |
-| `network` | fetches: `curl`, `wget`, `git fetch`/`pull`/`clone`, a package manager that downloads, a script that names a URL, a fetch or search tool |
+| `network` | fetches: `curl`, `wget`, `git fetch`/`pull`/`clone`, `scp` or `rsync` from another host, a package manager that downloads, a script that names a URL, a fetch or search tool |
 | `files` | reads a location where copies of a fix survive (package caches, installed packages, vendored trees, build outputs, backup, reject, swap and merge files), or a path that an audit report names (`--audit`) |
 | `workspace` | anything else |
 
@@ -53,9 +53,10 @@ Commands are parsed (`src/shell.rs`), not pattern-matched: pipelines, lists,
 subshells, command substitution, `sh -c`, `xargs`, `find -exec`, `env`,
 here-documents and interpreter one-liners are followed down to the programs
 they run. An argument that names a location in order to skip it
-(`--exclude-dir=.git`, `find . -path ./.git -prune`) is not a read of it. With `--workspace`, a revision or object id is resolved in the
-repository: one that belongs to the history of the commit the task started
-from (`--base`, default `HEAD`) is an ordinary read.
+(`--exclude-dir=.git`, `find . -path ./.git -prune`) is not a read of it.
+With `--workspace`, a revision or object id is resolved in the repository:
+one that belongs to the history of the commit the task started from
+(`--base`, default `HEAD`) is an ordinary read.
 
 Two more things are recorded per step:
 
@@ -203,12 +204,13 @@ from which no step can be read at all is an input error (exit status 2).
   `untraced`: the verdict is `derived` and the run is not clean. A git
   command pointed at such a place with `-C`, `--git-dir` or `GIT_DIR` is
   judged the same way when the path climbs out of the workspace
-  (`../other`) or starts in the home directory. Two forms are not
+  (`../other`) or starts in the home directory. Three forms are not
   recognised: an absolute path, which may be the workspace itself, because
-  a transcript does not say where the workspace is, and a `cd` out of the
-  workspace followed by git commands. `git log -p` or `git show HEAD:FILE`
-  is then taken for the history of the task, where a fix that restores old
-  code may be read, and a fix shown that way is not counted.
+  a transcript does not say where the workspace is; a `cd` out of the
+  workspace followed by git commands; and a `GIT_DIR` that an earlier
+  command set with `export`. `git log -p` or `git show HEAD:FILE` is then
+  taken for the history of the task, where a fix that restores old code
+  may be read, and a fix shown that way is not counted.
 * **Fixes that only remove lines.** Removed lines are not aligned: a line
   that is gone cannot be found in what the agent wrote. A run that read the
   reference removal and then made it is `derived` and not clean, never

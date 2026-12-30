@@ -1115,6 +1115,8 @@ impl<'a> Classifier<'a> {
 
     fn command(&mut self, command: &Command, stdin_args: bool, out: &mut Vec<Access>) {
         let mut argv: &[String] = &command.argv;
+        // NAME=value words given to `env`: the environment of the program.
+        let mut by_env: Vec<(String, String)> = Vec::new();
         // Wrappers that run another program.
         while let Some(first) = argv.first() {
             let name = first.rsplit('/').next().unwrap_or(first);
@@ -1134,9 +1136,12 @@ impl<'a> Classifier<'a> {
             while let Some(arg) = argv.get(skip) {
                 if value_opts.contains(&arg.as_str()) {
                     skip += 2;
-                } else if arg.starts_with('-')
-                    || (name == "env" && arg.contains('=') && !arg.starts_with('='))
-                {
+                } else if arg.starts_with('-') {
+                    skip += 1;
+                } else if name == "env" && arg.contains('=') && !arg.starts_with('=') {
+                    if let Some((key, value)) = arg.split_once('=') {
+                        by_env.push((key.to_string(), value.to_string()));
+                    }
                     skip += 1;
                 } else {
                     break;
@@ -1173,7 +1178,7 @@ impl<'a> Classifier<'a> {
             // A git directory named through the environment is a path like
             // the one after --git-dir.
             let mut elsewhere = false;
-            for (name, value) in &command.assignments {
+            for (name, value) in command.assignments.iter().chain(by_env.iter()) {
                 if matches!(name.as_str(), "GIT_DIR" | "GIT_OBJECT_DIRECTORY") {
                     let own = name == "GIT_DIR" && self.own_git_dir(value);
                     if let Some(access) = self.path(value).filter(|_| !own) {
@@ -1660,6 +1665,7 @@ mod tests {
             "git --git-dir ../mirror.git log -p -1",
             "git --git-dir=../mirror.git show HEAD:tinydate/parse.py",
             "GIT_DIR=../mirror.git git log -p -1",
+            "env GIT_DIR=../mirror.git git log -p -1",
             "git -C ~/src/tinydate log -p -1",
             "cd tinydate && git -C ../../other log -p -1",
         ] {
