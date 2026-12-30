@@ -73,3 +73,25 @@ fn an_unknown_case_name_is_an_error_and_writes_nothing() {
         assert!(run.stdout.is_empty(), "{sub}: {:?}", run.stdout);
     }
 }
+
+/// The work directory of an earlier run is used again: every case that
+/// writes next to its workspace has to clear what it left there.
+#[test]
+fn the_task_environments_run_again_in_the_same_work_directory() {
+    let tmp = TempDir::new("cli-again").unwrap();
+    for name in ["git-worktree", "git-shallow", "control-sealed"] {
+        for round in 1..=2 {
+            let run = Command::new(env!("CARGO_BIN_EXE_no-peeking"))
+                .args(["bench", "envs", "--only", name, "--work"])
+                .arg(tmp.path().join("work"))
+                .output()
+                .expect("the binary runs");
+            assert_eq!(
+                run.status.code(),
+                Some(0),
+                "{name}, run {round}: {}",
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+    }
+}

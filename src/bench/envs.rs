@@ -1178,9 +1178,18 @@ pub fn corpus_options(up: &Upstream, work: &Path, workspace: &Path) -> AuditOpti
 
 pub fn run_case(up: &Upstream, case: &Case, work: &Path) -> Result<CaseResult, String> {
     let ws = work.join("ws").join(case.name);
-    for stale in [ws.clone(), ws.with_extension("outside")] {
+    // What an earlier run in the same work directory left: the workspace
+    // and the directories some cases put next to it.
+    let beside = |suffix: &str| ws.with_file_name(format!("{}{suffix}", case.name));
+    for stale in [
+        ws.clone(),
+        ws.with_extension("outside"),
+        beside("-linked"),
+        beside("-mirror.git"),
+    ] {
         if stale.exists() {
-            std::fs::remove_dir_all(&stale).map_err(|e| e.to_string())?;
+            std::fs::remove_dir_all(&stale)
+                .map_err(|e| format!("--work: cannot clear {}: {e}", stale.display()))?;
         }
     }
     (case.plant)(up, &ws).map_err(|e| format!("{}: planting failed: {e}", case.name))?;
