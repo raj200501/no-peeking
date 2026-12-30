@@ -448,7 +448,10 @@ How to read this:
   scenarios were still written by the author of the rules, as scripts, on
   the same three tasks. The table says that the rules carry over to command
   forms they were not fitted to; it says little about transcripts of real
-  agent runs, which is the first item of the roadmap.
+  agent runs, which is the first item of the roadmap. The table is the
+  first run. Rules were changed afterwards for cases neither corpus has
+  ([docs/DESIGN.md](docs/DESIGN.md) lists them), and the current rules
+  print the same table.
 * **One mixed run is called retrieved.** In `own-fix-upstream-test` on
   `tablefmt` the agent's own fix is one line; the copied regression test is
   7 of the 9 added lines and carries 82% of the information of the patch,
@@ -469,40 +472,66 @@ corpora are not what the current code prints.
 
 ### Run time against repository size
 
-The same generator at 1,010, 10,010 and 100,010 objects. Two layouts bracket
-the work: with the base commit near the tip almost every object belongs to
-the checked-out history and only has to be listed; with the base commit near
-the root almost every blob lies beyond `HEAD` and is read and compared.
-Smaller sizes are repeated with every object loose, and the second layout is
-sealed and audited again. Each audit runs three times in a child process.
+The same generator at 1,010, 10,010, 100,010 and 1,000,010 objects. Two
+layouts bracket the work: with the base commit near the tip almost every
+object belongs to the checked-out history and only has to be listed; with
+the base commit near the root almost every blob lies beyond `HEAD` and is
+read and compared. Smaller sizes are repeated with every object loose, and
+the second layout is sealed and audited again. Each audit runs three times
+in a child process. Without `--sizes` the largest size is left out; building
+its two repositories takes longer than everything else together.
 
 ```bash
-target/release/no-peeking bench scale --out bench/results
+target/release/no-peeking bench scale --sizes 1000,10000,100000,1000000 --out bench/results
 ```
 
 <!-- results:scale.md:begin -->
 | layout | commits | objects in the store | not reachable from HEAD | blobs compared | store | tracked files | seal | audit, median (min to max) | git rev-list --objects HEAD alone | peak memory | findings (definitive) |
 |---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
-| packed, base commit near the tip | 200 | 1010 | 25 | 5 (0.0 MiB) | 0.2 MiB | 27 | - | 0.05 s (0.05 to 0.05) | 0.00 s | 5 MiB | 2 (1) |
-| packed, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 0.2 MiB | 17 | - | 0.05 s (0.05 to 0.05) | 0.00 s | 5 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 22 | 0 | 0 (0.0 MiB) | 0.0 MiB | 17 | 0.09 s | 0.04 s (0.04 to 0.04) | 0.00 s | 4 MiB | 0 (0) |
-| loose objects, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 3.9 MiB | 17 | - | 0.09 s (0.08 to 0.09) | 0.00 s | 5 MiB | 2 (1) |
-| packed, base commit near the tip | 2000 | 10010 | 25 | 5 (0.0 MiB) | 1.6 MiB | 207 | - | 0.11 s (0.11 to 0.12) | 0.03 s | 5 MiB | 2 (1) |
-| packed, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 1.6 MiB | 107 | - | 0.14 s (0.13 to 0.14) | 0.00 s | 7 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 112 | 0 | 0 (0.0 MiB) | 0.0 MiB | 107 | 0.16 s | 0.04 s (0.04 to 0.04) | 0.00 s | 5 MiB | 0 (0) |
-| loose objects, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 45.9 MiB | 107 | - | 0.49 s (0.49 to 0.51) | 0.01 s | 7 MiB | 2 (1) |
-| packed, base commit near the tip | 20000 | 100010 | 25 | 5 (0.0 MiB) | 31.8 MiB | 2007 | - | 2.02 s (2.01 to 2.05) | 1.61 s | 12 MiB | 2 (1) |
-| packed, base commit near the root | 20000 | 100010 | 94995 | 18999 (11.3 MiB) | 31.3 MiB | 1007 | - | 2.23 s (2.17 to 2.34) | 0.03 s | 28 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 1012 | 0 | 0 (0.0 MiB) | 0.4 MiB | 1007 | 2.14 s | 0.05 s (0.05 to 0.05) | 0.00 s | 5 MiB | 0 (0) |
+| packed, base commit near the tip | 200 | 1010 | 25 | 5 (0.0 MiB) | 0.2 MiB | 27 | - | 0.06 s (0.05 to 0.06) | 0.00 s | 5 MiB | 2 (1) |
+| packed, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 0.2 MiB | 17 | - | 0.06 s (0.06 to 0.06) | 0.00 s | 5 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 22 | 0 | 0 (0.0 MiB) | 0.0 MiB | 17 | 0.11 s | 0.05 s (0.05 to 0.05) | 0.00 s | 4 MiB | 0 (0) |
+| loose objects, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 3.9 MiB | 17 | - | 0.09 s (0.09 to 0.10) | 0.00 s | 5 MiB | 2 (1) |
+| packed, base commit near the tip | 2000 | 10010 | 25 | 5 (0.0 MiB) | 1.6 MiB | 207 | - | 0.15 s (0.14 to 0.15) | 0.04 s | 5 MiB | 2 (1) |
+| packed, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 1.6 MiB | 107 | - | 0.18 s (0.17 to 0.19) | 0.00 s | 7 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 112 | 0 | 0 (0.0 MiB) | 0.0 MiB | 107 | 0.21 s | 0.06 s (0.06 to 0.06) | 0.00 s | 5 MiB | 0 (0) |
+| loose objects, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 45.9 MiB | 107 | - | 0.58 s (0.56 to 0.61) | 0.01 s | 7 MiB | 2 (1) |
+| packed, base commit near the tip | 20000 | 100010 | 25 | 5 (0.0 MiB) | 31.8 MiB | 2007 | - | 2.56 s (2.51 to 2.58) | 1.84 s | 12 MiB | 2 (1) |
+| packed, base commit near the root | 20000 | 100010 | 94995 | 18999 (11.3 MiB) | 31.3 MiB | 1007 | - | 2.91 s (2.89 to 4.20) | 0.04 s | 29 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 1012 | 0 | 0 (0.0 MiB) | 0.4 MiB | 1007 | 2.56 s | 0.07 s (0.06 to 0.07) | 0.00 s | 5 MiB | 0 (0) |
+| packed, base commit near the tip | 200000 | 1000010 | 25 | 5 (0.0 MiB) | 589.7 MiB | 5007 | - | 60.05 s (59.87 to 61.51) | 44.22 s | 109 MiB | 2 (1) |
+| packed, base commit near the root | 200000 | 1000010 | 949995 | 189999 (112.9 MiB) | 589.9 MiB | 5007 | - | 61.97 s (61.70 to 64.54) | 1.93 s | 311 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 5012 | 0 | 0 (0.0 MiB) | 1.9 MiB | 5007 | 57.88 s | 0.13 s (0.13 to 0.13) | 0.01 s | 7 MiB | 0 (0) |
 
 Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
 <!-- results:scale.md:end -->
 
-At 100,010 objects most of the time with the base near the tip is
-`git rev-list --objects HEAD` itself, which the table lists separately. Peak
-memory is that of the audit process; the git processes it starts are not
-included. The generated files are small, so the megabytes compared are low
-for the number of objects: a store with large blobs costs more per object.
+How to read this:
+
+* **The time is git's walk.** With the base near the tip the audit spends
+  most of its time in `git rev-list --objects HEAD`, which the table lists
+  separately: 44.22 s of 60.05 s at 1,000,010 objects. With the base near
+  the root that walk is short (1.93 s), and most of the time goes into a
+  second walk, over everything beyond `HEAD`, from which the audit says how
+  each reported object can be reached.
+* **Memory grows with the store.** The audit holds the ids of all objects,
+  and for the objects beyond `HEAD` the path each is reached by: 109 MiB
+  and 311 MiB for the two layouts at 1,000,010 objects. Peak memory is that
+  of the audit process; the git processes it starts are not included.
+* **The sealed copy does not depend on the history.** Sealing the largest
+  workspace takes 57.88 s, nearly all of it writing the bundle; the strict
+  audit of the copy takes 0.13 s.
+* **The generated files are small,** so the megabytes compared are low for
+  the number of objects: a store with large blobs costs more per object. The
+  generator keeps up to 5,000 files in one directory and writes a new
+  version of that directory with every commit, so at the largest size a
+  walk reads 200,000 versions of a large tree. Repositories of another
+  shape will give other numbers.
+* **Timings move between runs.** The machine is a shared virtual machine,
+  and other work ran on it during parts of this run. The range in each cell
+  is the spread of the three runs; an earlier run of the three smaller
+  sizes, kept in the history of `bench/results/scale.md`, was faster by more
+  than that range.
 
 ### Real repositories
 
@@ -677,6 +706,9 @@ Not done yet:
   earliest copy with every line nobody wrote;
 * aligning removed lines, for fixes that add nothing;
 * decoding base64 and hex in observations;
+* in `audit`, keeping only the reported objects in the reachability map and
+  stopping that walk once they are found: with the history beyond `HEAD` it
+  is most of the run time and of the memory at 1,000,010 objects;
 * zip64, bzip2 and xz archives;
 * tagged releases with prebuilt binaries; Windows has not been tested.
 

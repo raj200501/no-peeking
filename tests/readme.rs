@@ -110,7 +110,7 @@ fn benchmark_tables_are_rows_of_the_committed_results() {
         ("envs.md", 9),
         ("transcripts.md", 17),
         ("heldout.md", 16),
-        ("scale.md", 14),
+        ("scale.md", 17),
         ("repos.md", 8),
     ] {
         let results = read(&root.join("bench/results").join(name));
