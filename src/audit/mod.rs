@@ -161,6 +161,15 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
                 commit_full = Some(full);
             }
             None if is_full_id(sha) => {
+                // The id of a file, a directory or a tag of one is in the
+                // store, but it is not a fix commit.
+                if repo {
+                    if let Some(kind) = git.text(&["cat-file", "-t", sha]) {
+                        return Err(format!(
+                            "--fix-commit {sha} is a {kind} in the workspace, not a commit"
+                        ));
+                    }
+                }
                 commit_full = Some(sha.to_ascii_lowercase());
                 if patch_bytes.is_none() {
                     sink.note(format!(

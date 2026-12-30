@@ -908,3 +908,33 @@ fn a_workspace_below_the_top_of_a_repository_is_audited_through_it() {
     .unwrap();
     assert!(report.sealed, "{}", report.to_text());
 }
+
+#[test]
+fn an_id_that_is_not_a_commit_is_refused_as_the_fix_commit() {
+    let tmp = TempDir::new("not-a-commit").unwrap();
+    let (up, base, fixed) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let ws = naive(tmp.path(), &up, &base);
+    let run = |id: &str| {
+        let mut opts = AuditOptions::new(&ws);
+        opts.fix_commit = Some(id.to_string());
+        audit::run(&opts)
+    };
+
+    // The id of a file and of a directory of the checked-out commit.
+    for (object, kind) in [("HEAD:lib/duration.py", "blob"), ("HEAD^{tree}", "tree")] {
+        let id = git(&ws, &["rev-parse", object]);
+        let error = run(&id).expect_err("not a commit");
+        assert!(
+            error.contains("--fix-commit") && error.contains(&id) && error.contains(kind),
+            "{error}"
+        );
+    }
+
+    // A commit is taken, and so is a full id the workspace does not have.
+    let report = run(&fixed).unwrap();
+    assert!(has(&report, "git.fix-commit-present", Strength::Definitive));
+    let report = run("0123456789abcdef0123456789abcdef01234567").unwrap();
+    assert!(report.clean, "{:?}", report.findings);
+}
