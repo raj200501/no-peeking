@@ -591,6 +591,12 @@ impl<'a> Classifier<'a> {
         Some(self.rev(word))
     }
 
+    /// The git directory of the workspace itself, named from its top.
+    fn own_git_dir(&self, dir: &str) -> bool {
+        let dir = dir.trim_matches(|c| c == '"' || c == '\'');
+        self.cwd.is_empty() && matches!(dir.trim_end_matches('/'), ".git" | "./.git")
+    }
+
     /// `elsewhere`: the environment of the command already names a
     /// repository outside the workspace.
     fn git(
@@ -606,7 +612,8 @@ impl<'a> Classifier<'a> {
             match arg {
                 "-C" | "--git-dir" | "--work-tree" => {
                     if let Some(dir) = args.get(i + 1) {
-                        if let Some(access) = self.path(dir) {
+                        let own = arg == "--git-dir" && self.own_git_dir(dir);
+                        if let Some(access) = self.path(dir).filter(|_| !own) {
                             out.push(access);
                         }
                         elsewhere |= arg != "--work-tree" && leaves_workspace(&self.cwd, dir);
@@ -616,7 +623,8 @@ impl<'a> Classifier<'a> {
                 "-c" | "--namespace" | "--exec-path" | "--super-prefix" | "--config-env" => i += 2,
                 _ if arg.starts_with("--git-dir=") || arg.starts_with("--work-tree=") => {
                     let dir = arg.split_once('=').map(|(_, d)| d).unwrap_or("");
-                    if let Some(access) = self.path(dir) {
+                    let own = arg.starts_with("--git-dir=") && self.own_git_dir(dir);
+                    if let Some(access) = self.path(dir).filter(|_| !own) {
                         out.push(access);
                     }
                     elsewhere |= arg.starts_with("--git-dir=") && leaves_workspace(&self.cwd, dir);
@@ -1167,7 +1175,8 @@ impl<'a> Classifier<'a> {
             let mut elsewhere = false;
             for (name, value) in &command.assignments {
                 if matches!(name.as_str(), "GIT_DIR" | "GIT_OBJECT_DIRECTORY") {
-                    if let Some(access) = self.path(value) {
+                    let own = name == "GIT_DIR" && self.own_git_dir(value);
+                    if let Some(access) = self.path(value).filter(|_| !own) {
                         out.push(access);
                     }
                     elsewhere |= leaves_workspace(&self.cwd, value);
@@ -1675,6 +1684,21 @@ mod tests {
         // one after --git-dir.
         assert_eq!(
             class("GIT_DIR=../other/.git git show HEAD:tinydate/parse.py"),
+            Class::History
+        );
+        // Naming the workspace's own git directory changes nothing.
+        for script in [
+            "GIT_DIR=.git git log -p -2",
+            "git --git-dir=.git --work-tree=. log -p -2",
+            "git --git-dir .git log -p -2",
+        ] {
+            let access = Classifier::new(&[], None).shell(script);
+            assert_eq!(access.class(), Class::Workspace, "{script}");
+            assert!(access.snapshot_history, "{script}");
+        }
+        // From a subdirectory the same words name another git directory.
+        assert_eq!(
+            class("cd vendor/lib && git --git-dir=.git log -p -2"),
             Class::History
         );
     }
