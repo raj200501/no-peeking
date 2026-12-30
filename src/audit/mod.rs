@@ -117,6 +117,23 @@ fn is_full_id(text: &str) -> bool {
     (text.len() == 40 || text.len() == 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// A path of the patch that is absolute or climbs with `..`. The files of a
+/// patch are looked up in the workspace; such a path would be opened
+/// outside it.
+fn path_outside(patch: &patch::Patch) -> Option<&str> {
+    use std::path::{Component, Path};
+    patch
+        .files
+        .iter()
+        .flat_map(|file| [file.old_path.as_deref(), file.new_path.as_deref()])
+        .flatten()
+        .find(|path| {
+            Path::new(path)
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        })
+}
+
 /// Build the fix signature from the options and the workspace.
 pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>, String), String> {
     // A work tree, or a bare repository given as the workspace.
@@ -186,13 +203,28 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
     }
     let mut test_start = usize::MAX;
     let mut parsed = match &patch_bytes {
-        Some(bytes) => Some(patch::parse(bytes).map_err(|e| format!("fix patch: {e}"))?),
+        Some(bytes) => {
+            let parsed = patch::parse(bytes).map_err(|e| format!("fix patch: {e}"))?;
+            if let (Some(path), Some(file)) = (path_outside(&parsed), &opts.fix_patch) {
+                return Err(format!(
+                    "--fix {}: the path {path} leaves the workspace",
+                    file.display()
+                ));
+            }
+            Some(parsed)
+        }
         None => None,
     };
     if let Some(path) = &opts.tests_patch {
         let bytes = std::fs::read(path)
             .map_err(|e| format!("cannot read tests patch {}: {e}", path.display()))?;
         let tests = patch::parse(&bytes).map_err(|e| format!("tests patch: {e}"))?;
+        if let Some(outside) = path_outside(&tests) {
+            return Err(format!(
+                "--tests {}: the path {outside} leaves the workspace",
+                path.display()
+            ));
+        }
         let target = parsed.get_or_insert_with(patch::Patch::default);
         test_start = target.files.len();
         target.files.extend(tests.files);

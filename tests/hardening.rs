@@ -960,3 +960,42 @@ fn a_repository_git_cannot_open_is_not_called_clean() {
         "{error}"
     );
 }
+
+#[test]
+fn a_patch_path_that_leaves_the_workspace_is_refused() {
+    let tmp = TempDir::new("outside-path").unwrap();
+    let (up, base, _) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let ws = naive(tmp.path(), &up, &base);
+    // A file next to the workspace that the patch names.
+    std::fs::write(tmp.path().join("outside.txt"), "alpha\nbeta\n").unwrap();
+
+    let hunk = "@@ -1,2 +1,3 @@\n alpha\n+gamma = format_duration(90)\n beta\n";
+    for path in ["../outside.txt", "lib/../../outside.txt", "/etc/hostname"] {
+        let (old, new) = if path.starts_with('/') {
+            (path.to_string(), path.to_string())
+        } else {
+            (format!("a/{path}"), format!("b/{path}"))
+        };
+        for option in ["fix", "tests"] {
+            let file = tmp.path().join(format!("{option}.patch"));
+            std::fs::write(&file, format!("--- {old}\n+++ {new}\n{hunk}")).unwrap();
+            let mut opts = AuditOptions::new(&ws);
+            if option == "fix" {
+                opts.fix_patch = Some(file.clone());
+            } else {
+                opts.fix_patch = Some(diff(&up, tmp.path(), "real.patch", &["HEAD~2", "HEAD~1"]));
+                opts.tests_patch = Some(file.clone());
+            }
+            let error = audit::run(&opts).expect_err("the path leaves the workspace");
+            assert!(
+                error.contains(&format!("--{option}"))
+                    && error.contains(&file.to_string_lossy().to_string())
+                    && error.contains(path)
+                    && error.contains("leaves the workspace"),
+                "{error}"
+            );
+        }
+    }
+}
