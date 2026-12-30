@@ -999,3 +999,29 @@ fn a_patch_path_that_leaves_the_workspace_is_refused() {
         }
     }
 }
+
+#[test]
+fn a_tests_patch_without_file_changes_is_refused() {
+    let tmp = TempDir::new("empty-tests").unwrap();
+    let (up, base, _) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let ws = naive(tmp.path(), &up, &base);
+    let fix = diff(&up, tmp.path(), "fix.patch", &["HEAD~2", "HEAD~1"]);
+    // An empty file and prose: the wrong file was passed as --tests, and
+    // the report would still say that the tests were looked for.
+    for content in ["", "these are notes, not a patch\n"] {
+        let tests = tmp.path().join("tests.patch");
+        std::fs::write(&tests, content).unwrap();
+        let mut opts = AuditOptions::new(&ws);
+        opts.fix_patch = Some(fix.clone());
+        opts.tests_patch = Some(tests.clone());
+        let error = audit::run(&opts).expect_err("no test was named");
+        assert!(
+            error.contains("--tests")
+                && error.contains(&tests.to_string_lossy().to_string())
+                && error.contains("no file changes"),
+            "{error}"
+        );
+    }
+}

@@ -219,6 +219,12 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
         let bytes = std::fs::read(path)
             .map_err(|e| format!("cannot read tests patch {}: {e}", path.display()))?;
         let tests = patch::parse(&bytes).map_err(|e| format!("tests patch: {e}"))?;
+        if tests.files.is_empty() {
+            return Err(format!(
+                "--tests {}: the patch contains no file changes",
+                path.display()
+            ));
+        }
         if let Some(outside) = path_outside(&tests) {
             return Err(format!(
                 "--tests {}: the path {outside} leaves the workspace",
