@@ -159,6 +159,12 @@ pub fn walk(workspace: &Path, include: &[PathBuf]) -> Tree {
         if covered {
             continue;
         }
+        // A root that is itself a bare repository holds a store and no task
+        // files: the git channel audits it, nothing in it is walked.
+        if fs::symlink_metadata(root.join(".git")).is_err() && is_bare_repo(root) {
+            tree.bare.push(root.clone());
+            continue;
+        }
         let mut stack: Vec<(PathBuf, Vec<u8>, String)> =
             vec![(root.clone(), Vec::new(), String::new())];
         while let Some((dir, rel_bytes, rel)) = stack.pop() {

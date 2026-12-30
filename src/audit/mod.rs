@@ -114,8 +114,10 @@ fn is_full_id(text: &str) -> bool {
 
 /// Build the fix signature from the options and the workspace.
 pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>, String), String> {
-    let git = Git::new(&opts.workspace);
-    let repo = git.is_repo();
+    // A work tree, or a bare repository given as the workspace.
+    let opened = git::open_workspace(&opts.workspace);
+    let repo = opened.is_some();
+    let git = opened.unwrap_or_else(|| Git::new(&opts.workspace));
     let head = if repo {
         git.text(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])
     } else {

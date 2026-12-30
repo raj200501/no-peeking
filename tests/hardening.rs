@@ -1,6 +1,7 @@
 //! Repository shapes that are easy to get wrong: renames in the fix, CRLF
 //! checkouts, binary files, paths that are not UTF-8, submodules, linked
-//! work trees, LFS pointers, shallow clones and SHA-256 repositories.
+//! work trees, LFS pointers, shallow clones, SHA-256 repositories, bare
+//! repositories and separate git directories.
 
 use no_peeking::audit::{self, AuditOptions};
 use no_peeking::bench::fixture::{git_at, git_input};
@@ -721,4 +722,112 @@ fn a_patch_from_standard_tools_with_odd_framing_still_parses() {
     opts.fix_patch = Some(empty);
     assert!(audit::run(&opts).is_err());
     let _ = git_input(&ws, T0, &["status", "--porcelain"], None);
+}
+
+#[test]
+fn a_bare_repository_as_the_workspace_is_audited() {
+    let tmp = TempDir::new("hard-bare").unwrap();
+    let (up, base, fixed) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let patch = diff(
+        &up,
+        tmp.path(),
+        "fix.patch",
+        &[base.as_str(), fixed.as_str()],
+    );
+    let ws = tmp.path().join("task.git");
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            &up.to_string_lossy(),
+            &ws.to_string_lossy(),
+        ],
+    );
+    let report = audit_with(&ws, &patch);
+    assert!(
+        has(&report, "git.post-fix-blob", Strength::Definitive),
+        "{}",
+        report.to_text()
+    );
+    // The files of the store are not task files.
+    assert_eq!(
+        report.stats.get("files.entries"),
+        Some(&0),
+        "{}",
+        report.to_text()
+    );
+    // By commit id alone.
+    let mut opts = AuditOptions::new(&ws);
+    opts.fix_commit = Some(fixed.clone());
+    let report = audit::run(&opts).unwrap();
+    assert!(
+        has(&report, "git.fix-commit-present", Strength::Definitive),
+        "{}",
+        report.to_text()
+    );
+}
+
+#[test]
+fn a_separate_git_dir_is_not_mistaken_for_another_work_tree() {
+    let tmp = TempDir::new("hard-separate").unwrap();
+    let (up, base, fixed) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    let patch = diff(
+        &up,
+        tmp.path(),
+        "fix.patch",
+        &[base.as_str(), fixed.as_str()],
+    );
+    let ws = tmp.path().join("task");
+    std::fs::create_dir_all(&ws).unwrap();
+    let store = tmp.path().join("store.git");
+    git(
+        &ws,
+        &[
+            "init",
+            "-q",
+            "--separate-git-dir",
+            &store.to_string_lossy(),
+            ".",
+        ],
+    );
+    git(&ws, &["fetch", "-q", &up.to_string_lossy(), "main"]);
+    git(&ws, &["checkout", "-q", "--detach", &base]);
+    assert!(ws.join(".git").is_file());
+
+    let report = audit_with(&ws, &patch);
+    assert!(
+        has(&report, "git.post-fix-blob", Strength::Definitive),
+        "{}",
+        report.to_text()
+    );
+    assert!(
+        report.notes.iter().all(|n| !n.contains("linked work tree")),
+        "{:?}",
+        report.notes
+    );
+    let mut opts = AuditOptions::new(&ws);
+    opts.fix_patch = Some(patch.clone());
+    opts.strict = true;
+    let strict = audit::run(&opts).unwrap();
+    assert!(
+        strict
+            .findings
+            .iter()
+            .all(|f| f.rule != "git.linked-worktree"),
+        "{}",
+        strict.to_text()
+    );
+
+    let sealed = seal_clean(tmp.path(), &ws, &patch);
+    assert!(sealed.join(".git").is_dir());
+    assert_eq!(
+        std::fs::read(sealed.join("lib/duration.py")).unwrap(),
+        PRE.as_bytes()
+    );
 }

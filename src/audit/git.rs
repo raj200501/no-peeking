@@ -18,7 +18,7 @@
 //! ORIG_HEAD, the index, or not at all. Bundle files are unpacked into a
 //! scratch store and audited with the same code.
 
-use super::{Ctx, Sink};
+use super::{walk, Ctx, Sink};
 use crate::fix::{FileMatch, MIN_IDENTITY_BYTES};
 use crate::gitio::{Git, Oid};
 use crate::model::{Channel, Evidence, Finding, Strength};
@@ -871,6 +871,19 @@ fn strict_checks(
     }
 }
 
+/// The repository of the workspace: a work tree with a `.git` entry, or a
+/// bare repository given as the workspace itself.
+pub fn open_workspace(workspace: &Path) -> Option<Git> {
+    let git = if std::fs::symlink_metadata(workspace.join(".git")).is_ok() {
+        Git::new(workspace)
+    } else if walk::is_bare_repo(workspace) {
+        Git::git_dir(workspace)
+    } else {
+        return None;
+    };
+    git.is_repo().then_some(git)
+}
+
 fn common_dir(git: &Git) -> Option<PathBuf> {
     let text = git.text(&["rev-parse", "--git-common-dir"])?;
     let path = PathBuf::from(text);
@@ -973,10 +986,9 @@ pub struct LinkedWorktree {
 /// Work trees of the repository in `workspace` other than `workspace`
 /// itself and those inside it, from `git worktree list --porcelain`.
 pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
-    let git = Git::new(workspace);
-    if !git.is_repo() {
+    let Some(git) = open_workspace(workspace) else {
         return Vec::new();
-    }
+    };
     // `-z` needs git 2.36; older versions separate the fields by newlines.
     let (listing, separator) = match git.run(&["worktree", "list", "--porcelain", "-z"]) {
         Ok(listing) => (listing, 0u8),
@@ -986,13 +998,17 @@ pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
         },
     };
     let own = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    // With a separate git directory, git lists that directory as the main
+    // work tree. It is the store, not a checkout.
+    let store = common_dir(&git);
     let mut out: Vec<LinkedWorktree> = Vec::new();
     let mut current: Option<LinkedWorktree> = None;
     let mut bare = false;
     let mut flush = |current: &mut Option<LinkedWorktree>, bare: &mut bool| {
         if let Some(tree) = current.take() {
             let canonical = std::fs::canonicalize(&tree.path).unwrap_or_else(|_| tree.path.clone());
-            if !*bare && canonical != own && !canonical.starts_with(&own) {
+            let is_store = store.as_ref() == Some(&canonical);
+            if !*bare && !is_store && canonical != own && !canonical.starts_with(&own) {
                 out.push(LinkedWorktree {
                     path: canonical,
                     head: tree.head,
@@ -1216,6 +1232,26 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
         }
         let git = Git::git_dir(bare);
         if !git.is_repo() {
+            continue;
+        }
+        if bare == ctx.workspace {
+            // The workspace itself is a bare repository: its HEAD is the
+            // task snapshot, as in a work tree.
+            if let Some(common) = common_dir(&git) {
+                main_objects = Some(common.join("objects"));
+                lfs_objects(ctx, &common, sink);
+            }
+            report_worktrees(ctx, &git, sink);
+            sink.note("the workspace is a bare repository: HEAD is taken as the task snapshot, there are no work tree files to compare");
+            let store = Store {
+                git: &git,
+                prefix: String::new(),
+                display: git.display_prefix(),
+                stat: "git",
+                top: true,
+                strict: ctx.strict,
+            };
+            audit_store(ctx, &store, sink)?;
             continue;
         }
         let rel = rel_display(bare, ctx.workspace);

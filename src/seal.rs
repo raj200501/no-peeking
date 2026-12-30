@@ -645,6 +645,15 @@ pub fn run(opts: &SealOptions) -> Result<SealReport, String> {
         );
     }
 
+    if fs::symlink_metadata(source.join(".git")).is_err()
+        && crate::audit::walk::is_bare_repo(&source)
+    {
+        return Err(format!(
+            "workspace {} is a bare repository: seal copies a work tree; check out the task commit (git clone or git worktree add) and seal that",
+            opts.workspace.display()
+        ));
+    }
+
     let original = Git::new(&source);
     let repo = original.is_repo();
     let head = if repo {
@@ -1234,6 +1243,30 @@ mod tests {
         let mut inside = opts.clone();
         inside.bundle = setup.ws.join("h.bundle");
         assert!(run(&inside).unwrap_err().contains("outside both"));
+    }
+
+    #[test]
+    fn a_bare_repository_is_not_a_workspace_to_seal() {
+        let setup = setup("seal-bare");
+        let bare = setup.ws.parent().unwrap().join("task.git");
+        fixture::git_at(
+            setup.ws.parent().unwrap(),
+            0,
+            &[
+                "clone",
+                "-q",
+                "--bare",
+                &setup.ws.to_string_lossy(),
+                &bare.to_string_lossy(),
+            ],
+        )
+        .unwrap();
+        let mut opts = options(&setup);
+        opts.workspace = bare;
+        let error = run(&opts).unwrap_err();
+        assert!(error.contains("bare repository"), "{error}");
+        assert!(!opts.out.exists());
+        assert!(!opts.bundle.exists());
     }
 
     #[test]

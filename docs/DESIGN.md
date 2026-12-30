@@ -441,6 +441,8 @@ What the sealed copy is, and why it is built this way (`src/seal.rs`):
 | submodules | the submodule store under `.git/modules` is audited; a fix inside the submodule is resolved from disk; in a sealed copy the gitlink entry stays and the submodule becomes plain files |
 | linked work trees | see "Reading the object store"; a workspace that is itself a linked work tree is audited through its common directory and sealed into a self-contained repository |
 | Git LFS | pointer files are text; the local LFS store is compared with the fix; a sealed copy has no LFS store |
+| a bare repository as the workspace | audited as the workspace's own store, with its `HEAD` as the snapshot; nothing in it is walked as a task file; `seal` refuses it, because there is no work tree to copy |
+| a separate git directory (`.git` file with `gitdir:`) | the store is found through the `.git` file; git lists that directory as the main work tree, and it is not taken for a second checkout |
 | shallow clones | the objects that are present are audited; `git.shallow` in strict mode |
 | SHA-256 repositories | ids are taken from git, never computed in the tool; the sealed copy keeps the object format |
 | patches from `format-patch` and `diff -u` | mail preamble, diffstat and signature are skipped; headers without `diff --git` are accepted |
