@@ -154,7 +154,8 @@ fn join(lines: &[String], trailing_newline: bool) -> Vec<u8> {
 }
 
 /// 48 cases keep the suite quick. `PROPTEST_CASES=5000 cargo test --test
-/// properties` runs a deeper search.
+/// properties` runs a deeper search, and `scripts/property-sweep.sh` runs
+/// the property tests under one seed after another.
 fn cases() -> u32 {
     std::env::var("PROPTEST_CASES")
         .ok()

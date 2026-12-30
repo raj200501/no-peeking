@@ -21,11 +21,19 @@ git must be on `PATH`. Nothing above needs the network; `bench repos` does.
 The property tests run 48 or 64 cases each: the parsers and shell quoting
 in `tests/properties.rs`, the transcript shapes in
 `src/bench/transcripts.rs`, the alignment on runs with known truth in
-`src/trace/mod.rs`. For a deeper search:
+`src/trace/mod.rs`. Every run draws new random cases, so a run can meet a
+case that no earlier run met. Two ways to search further:
 
 ```bash
 PROPTEST_CASES=5000 cargo test
+sh scripts/property-sweep.sh 1 300
 ```
+
+The first runs more cases under one random seed. The second runs the
+property tests once per seed, here seeds 1 to 300; a seed draws the same
+cases every time, so a failing seed N is repeated with
+`PROPTEST_RNG_SEED=N cargo test`. A counterexample found either way becomes
+an ordinary test with the input written out, next to its fix.
 
 ## Ground rules
 
