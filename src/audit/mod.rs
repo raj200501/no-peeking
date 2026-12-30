@@ -361,3 +361,79 @@ pub fn run(opts: &AuditOptions) -> Result<AuditReport, String> {
         notes: sink.notes,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Evidence, Strength, RULES};
+
+    fn finding(rule: &str) -> Finding {
+        Finding {
+            rule: rule.into(),
+            channel: Channel::Git,
+            strength: Strength::Weak,
+            location: "refs/heads/main".into(),
+            path: None,
+            message: "a ref".into(),
+            evidence: Evidence::presence("present"),
+            verify: None,
+        }
+    }
+
+    #[test]
+    fn the_sink_keeps_findings_in_order_adds_counters_and_drops_repeated_notes() {
+        let mut sink = Sink::default();
+        sink.push(finding("git.extra-ref"));
+        sink.push(finding("git.reflog"));
+        let rules: Vec<&str> = sink.findings.iter().map(|f| f.rule.as_str()).collect();
+        assert_eq!(rules, ["git.extra-ref", "git.reflog"]);
+
+        sink.stat("git.objects", 3);
+        sink.stat("git.objects", 4);
+        sink.stat("files.entries", 0);
+        assert_eq!(sink.stats["git.objects"], 7);
+        assert_eq!(sink.stats["files.entries"], 0);
+
+        sink.note("first");
+        sink.note("second");
+        sink.note(String::from("first"));
+        assert_eq!(sink.notes, ["first", "second"]);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "is not in model::RULES")]
+    fn a_rule_that_is_not_registered_stops_a_debug_build() {
+        Sink::default().push(finding("git.no-such-rule"));
+    }
+
+    #[test]
+    fn every_channel_runs_once_and_every_rule_belongs_to_a_channel() {
+        let order: Vec<&str> = CHANNELS
+            .iter()
+            .map(|(channel, _)| channel.as_str())
+            .collect();
+        assert_eq!(order, ["git", "files", "time", "tests"]);
+        for rule in RULES {
+            let (channel, what) = rule.split_once('.').expect("channel.what");
+            assert!(order.contains(&channel), "{rule}");
+            assert!(
+                !what.is_empty()
+                    && what
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                "{rule}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_full_object_id_has_forty_or_sixty_four_hex_digits() {
+        assert!(is_full_id(&"a1".repeat(20)));
+        assert!(is_full_id(&"A1".repeat(32)));
+        assert!(!is_full_id(&"a1".repeat(19)));
+        assert!(!is_full_id(&"g1".repeat(20)));
+        assert!(!is_full_id(""));
+        assert!(!is_full_id("HEAD"));
+    }
+}

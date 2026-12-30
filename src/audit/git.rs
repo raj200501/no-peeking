@@ -1336,3 +1336,152 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::TempDir;
+
+    const A: &str = "1111111111111111111111111111111111111111";
+    const B: &str = "2222222222222222222222222222222222222222";
+
+    #[test]
+    fn a_commit_header_gives_parents_and_committer_time() {
+        let root = parse_commit(
+            format!(
+                "tree {A}\nauthor A U Thor <a@example.com> 1700000000 +0100\n\
+                 committer C O Mitter <c@example.com> 1700003600 -0800\n\nInitial import\n"
+            )
+            .as_bytes(),
+        );
+        assert!(root.parents.is_empty());
+        assert_eq!(root.time, 1_700_003_600);
+
+        let merge = parse_commit(
+            format!(
+                "tree {A}\nparent {A}\nparent {B}\n\
+                 author A <a@example.com> 1 +0000\ncommitter C <c@example.com> 2 +0000\n\nMerge\n"
+            )
+            .as_bytes(),
+        );
+        let parents: Vec<String> = merge.parents.iter().map(Oid::hex).collect();
+        assert_eq!(parents, [A, B]);
+        assert_eq!(merge.time, 2);
+    }
+
+    #[test]
+    fn only_the_header_of_a_commit_is_read() {
+        // A signature continues on lines that start with a space, a name can
+        // hold digits and spaces, and the message can look like a header.
+        let commit = parse_commit(
+            format!(
+                "tree {A}\nparent {A}\n\
+                 author A <a@example.com> 1 +0000\n\
+                 committer Build 2 Bot 99 <bot@example.com> 1700000000 +0000\n\
+                 gpgsig -----BEGIN SIGNATURE-----\n parent {B}\n committer X <x@example.com> 5 +0000\n -----END SIGNATURE-----\n\
+                 \n\
+                 Revert the table change\n\nparent {B}\ncommitter Y <y@example.com> 7 +0000\n"
+            )
+            .as_bytes(),
+        );
+        let parents: Vec<String> = commit.parents.iter().map(Oid::hex).collect();
+        assert_eq!(parents, [A]);
+        assert_eq!(commit.time, 1_700_000_000);
+    }
+
+    #[test]
+    fn a_commit_without_a_readable_date_has_time_zero() {
+        assert_eq!(parse_commit(b"").time, 0);
+        assert_eq!(
+            parse_commit(format!("tree {A}\n\nno committer\n").as_bytes()).time,
+            0
+        );
+        let odd = parse_commit(b"committer nobody\n\nmessage\n");
+        assert_eq!(odd.time, 0);
+        // Dates before 1970 are negative numbers in the header.
+        let old = parse_commit(b"committer C <c@example.com> -86400 +0000\n\nold\n");
+        assert_eq!(old.time, -86_400);
+    }
+
+    #[test]
+    fn object_kinds_are_the_four_git_has() {
+        assert_eq!(parse_kind(b"commit"), Some(Kind::Commit));
+        assert_eq!(parse_kind(b"tree"), Some(Kind::Tree));
+        assert_eq!(parse_kind(b"blob"), Some(Kind::Blob));
+        assert_eq!(parse_kind(b"tag"), Some(Kind::Tag));
+        assert_eq!(parse_kind(b"missing"), None);
+        assert_eq!(parse_kind(b""), None);
+    }
+
+    #[test]
+    fn pseudo_refs_give_the_ids_at_the_start_of_their_lines() {
+        let tmp = TempDir::new("pseudo").unwrap();
+        let dir = tmp.path();
+        // FETCH_HEAD: one line per fetched ref, id first.
+        std::fs::write(
+            dir.join("FETCH_HEAD"),
+            format!(
+                "{A}\t\tbranch 'main' of https://example.com/project\n\
+                 {B}\tnot-for-merge\tbranch 'next' of https://example.com/project\n"
+            ),
+        )
+        .unwrap();
+        assert_eq!(pseudo_ids(dir, "FETCH_HEAD"), [A, B]);
+        // ORIG_HEAD: one id.
+        std::fs::write(dir.join("ORIG_HEAD"), format!("{A}\n")).unwrap();
+        assert_eq!(pseudo_ids(dir, "ORIG_HEAD"), [A]);
+        // A symbolic ref, an abbreviated id and an empty file name no object.
+        std::fs::write(dir.join("MERGE_HEAD"), "ref: refs/heads/main\n").unwrap();
+        assert!(pseudo_ids(dir, "MERGE_HEAD").is_empty());
+        std::fs::write(dir.join("CHERRY_PICK_HEAD"), "1111111\n").unwrap();
+        assert!(pseudo_ids(dir, "CHERRY_PICK_HEAD").is_empty());
+        std::fs::write(dir.join("REVERT_HEAD"), "").unwrap();
+        assert!(pseudo_ids(dir, "REVERT_HEAD").is_empty());
+        // A file that is not there, and one that is not text.
+        assert!(pseudo_ids(dir, "BISECT_HEAD").is_empty());
+        std::fs::write(dir.join("AUTO_MERGE"), [0xff, 0xfe, b'\n', 0x00]).unwrap();
+        assert!(pseudo_ids(dir, "AUTO_MERGE").is_empty());
+    }
+
+    #[test]
+    fn long_lists_are_cut_with_a_count_and_ids_are_shortened() {
+        let items: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(list_some(&items, 5), "a, b, c");
+        assert_eq!(list_some(&items, 3), "a, b, c");
+        assert_eq!(list_some(&items, 2), "a, b (+1 more)");
+        assert_eq!(list_some(&[], 2), "");
+        assert_eq!(short(&Oid::parse(A.as_bytes()).unwrap()), "111111111111");
+    }
+
+    #[test]
+    fn reachability_classes_are_ordered_from_nearest_to_farthest() {
+        // Content findings are grouped by class and listed in this order,
+        // which is also the order in which `locate` tries the classes.
+        let mut classes = vec![
+            Class::Unreachable,
+            Class::Index,
+            Class::Pseudo("FETCH_HEAD".into()),
+            Class::Reflog,
+            Class::Refs,
+            Class::Head,
+        ];
+        classes.sort();
+        assert_eq!(
+            classes,
+            [
+                Class::Head,
+                Class::Refs,
+                Class::Reflog,
+                Class::Pseudo("FETCH_HEAD".into()),
+                Class::Index,
+                Class::Unreachable,
+            ]
+        );
+        for class in &classes {
+            assert!(!class.label().is_empty());
+        }
+        assert!(Class::Pseudo("ORIG_HEAD".into())
+            .label()
+            .contains("ORIG_HEAD"));
+    }
+}
