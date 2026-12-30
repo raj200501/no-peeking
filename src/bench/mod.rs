@@ -2,6 +2,7 @@
 
 pub mod envs;
 pub mod fixture;
+pub mod repos;
 pub mod scale;
 pub mod tasks;
 pub mod transcripts;
@@ -168,11 +169,15 @@ fn work_dir(args: &Args) -> Result<(PathBuf, Option<TempDir>), String> {
 
 /// `no-peeking bench ...`
 pub fn cli(rest: &[String]) -> Result<u8, String> {
-    const SUBCOMMANDS: &str = "envs, transcripts, scale";
+    const SUBCOMMANDS: &str = "envs, transcripts, scale, repos";
     let Some(sub) = rest.first() else {
         return Err(format!("bench needs a subcommand: {SUBCOMMANDS}"));
     };
-    let args = Args::parse(&rest[1..], &["work", "out", "only", "sizes", "runs"], &[])?;
+    let args = Args::parse(
+        &rest[1..],
+        &["work", "out", "only", "sizes", "runs", "manifest"],
+        &[],
+    )?;
     args.no_positional()?;
     match sub.as_str() {
         "envs" => {
@@ -220,6 +225,19 @@ pub fn cli(rest: &[String]) -> Result<u8, String> {
             let rows = scale::run(&work, &sizes, runs, Some(&exe))?;
             emit(&args, "scale", &scale::table(&rows), &rows)?;
             Ok(0)
+        }
+        "repos" => {
+            let (work, _guard) = work_dir(&args)?;
+            let manifest = args
+                .one("manifest")?
+                .map(PathBuf::from)
+                .unwrap_or_else(repos::default_manifest);
+            let results = repos::run(&manifest, &work, args.one("only")?)?;
+            emit(&args, "repos", &repos::table(&results), &results)?;
+            let ok = results
+                .iter()
+                .all(|r| r.sealed && r.sealed_findings == 0 && r.bundle_restores_fix);
+            Ok(if ok { 0 } else { 1 })
         }
         other => Err(format!(
             "unknown bench subcommand '{other}' (expected one of: {SUBCOMMANDS})"

@@ -26,6 +26,7 @@ USAGE:
   no-peeking bench envs [--work DIR] [--out DIR] [--only NAME]
   no-peeking bench transcripts [--work DIR] [--out DIR] [--only NAME]
   no-peeking bench scale [--work DIR] [--out DIR] [--sizes N,N,...] [--runs N]
+  no-peeking bench repos [--manifest FILE] [--work DIR] [--out DIR] [--only NAME]
   no-peeking --help | --version
 
 audit   Find every place the reference fix is reachable in a task workspace.
@@ -68,6 +69,9 @@ bench   Build the synthetic corpora, run the tool on them and report.
         scale          run time and memory of audit against the number of
                        objects in the store (--sizes, default
                        1000,10000,100000; --runs, default 3)
+        repos          public projects from bench/manifest.json, pinned just
+                       before a bug fix: naive workspace against sealed copy
+                       (clones them: the one command that needs the network)
         --work DIR     keep the generated repositories there
         --out DIR      write the table and the raw results there
 

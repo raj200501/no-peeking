@@ -1,0 +1,46 @@
+{
+  "schema_version": "1",
+  "about": "Public projects pinned just before an ordinary bug fix. Used by `no-peeking bench repos`, which clones each one (the only step that needs the network).",
+  "repositories": [
+    {
+      "name": "humanize",
+      "url": "https://github.com/python-humanize/humanize.git",
+      "license": "MIT",
+      "base_commit": "7574e0cc377d80db0d2756fc2c5e0b8799a6f8b4",
+      "fix_commit": "823ad6096e1e5ba82ea876ce761fc2efebd76157",
+      "about": "file size formatter: rounding rolled over at unit boundaries"
+    },
+    {
+      "name": "pretty-bytes",
+      "url": "https://github.com/sindresorhus/pretty-bytes.git",
+      "license": "MIT",
+      "base_commit": "4186190a6d66fead27427b0c6d92b5a5b044b990",
+      "fix_commit": "c9fd9510aca6002c18280c6d768139acc4ef94fa",
+      "about": "byte formatter: precision with the binary option"
+    },
+    {
+      "name": "toml",
+      "url": "https://github.com/BurntSushi/toml.git",
+      "license": "MIT",
+      "base_commit": "977512833f4f8fa22e48a387f260eb473acbd51f",
+      "fix_commit": "59c762d2106e0441bd5895ae7fe66ab3c17819e8",
+      "about": "TOML parser: a time needs a two-digit hour"
+    },
+    {
+      "name": "schedule",
+      "url": "https://github.com/dbader/schedule.git",
+      "license": "MIT",
+      "base_commit": "b3e75d28134c51bae3a37793b8b5ca52353c9753",
+      "fix_commit": "1dab2d43acb6920dfa4c112a4b1c1f92e22f57f2",
+      "about": "job scheduler: parsing of MM:SS for hourly jobs"
+    },
+    {
+      "name": "tomli",
+      "url": "https://github.com/hukkin/tomli.git",
+      "license": "MIT",
+      "base_commit": "b0691ff9c998878176cab8cf26a864ab71ae39e1",
+      "fix_commit": "8d34a6011584cfa607bd6716d34ea11a980b513a",
+      "about": "TOML parser: exception type for an invalid date or datetime"
+    }
+  ]
+}
