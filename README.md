@@ -583,6 +583,7 @@ src/bench/      corpus generators and the four benchmarks
 tests/          integration tests, repository shapes, properties
 bench/          manifest of real repositories, committed results
 examples/       the offline demo
+scripts/        release verification on a fresh clone
 docs/           DESIGN.md, METHOD.md, SCHEMA.md
 ```
 

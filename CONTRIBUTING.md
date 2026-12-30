@@ -38,6 +38,18 @@ git must be on `PATH`. Nothing above needs the network; `bench repos` does.
 * When something does not work as hoped, say so in the docs. The limits
   sections of `docs/DESIGN.md` and `docs/METHOD.md` are part of the product.
 
+## Release check
+
+```bash
+sh scripts/release-check.sh
+```
+
+clones the public repository into a temporary directory, runs the README
+quickstart as it is written, then the format check, the lints, the tests
+and the bench smoke run in that clone, and fails if a temporary file or an
+unfinished marker is tracked or if the checks changed the clone. Give it a
+path to check a local clone before a push.
+
 ## Where things go
 
 The README has a section on adding a channel or a transcript adapter and a
