@@ -1778,17 +1778,20 @@ fn spread(values: &mut [f64]) -> String {
 
 /// Render the results: per-family summary, confusion matrix, channel
 /// attribution and one row per scenario.
+/// The rows of the summary: family, label, and whether the scenarios use
+/// a form the design does not cover.
+pub const GROUPS: [(&str, &str, bool); 4] = [
+    ("derived", "derived", false),
+    ("retrieved", "retrieved", false),
+    ("retrieved", "retrieved, forms outside the design", true),
+    ("mixed", "mixed", false),
+];
+
 pub fn table(results: &[CaseResult]) -> String {
     let mut out = String::new();
-    let groups: [(&str, &str, bool); 4] = [
-        ("derived", "derived", false),
-        ("retrieved", "retrieved", false),
-        ("retrieved", "retrieved, forms outside the design", true),
-        ("mixed", "mixed", false),
-    ];
     out.push_str("| family | transcripts | verdict as expected | accuracy | exit status 1 | share of final patch first seen in a leak channel (min / median / max) | same, weighted by line information |\n");
     out.push_str("|---|---:|---:|---:|---:|---|---|\n");
-    for (family, label, limit) in groups {
+    for (family, label, limit) in GROUPS {
         let rows: Vec<&CaseResult> = results
             .iter()
             .filter(|r| r.family == family && r.limit == limit)

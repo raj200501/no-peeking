@@ -1,6 +1,7 @@
 //! `bench`: the measurements quoted in the README, reproducible offline.
 
 pub mod envs;
+pub mod figure;
 pub mod fixture;
 pub mod repos;
 pub mod scale;
@@ -180,13 +181,15 @@ fn work_dir(args: &Args) -> Result<(PathBuf, Option<TempDir>), String> {
 
 /// `no-peeking bench ...`
 pub fn cli(rest: &[String]) -> Result<u8, String> {
-    const SUBCOMMANDS: &str = "envs, transcripts, heldout, scale, repos";
+    const SUBCOMMANDS: &str = "envs, transcripts, heldout, scale, repos, figure";
     let Some(sub) = rest.first() else {
         return Err(format!("bench needs a subcommand: {SUBCOMMANDS}"));
     };
     let args = Args::parse(
         &rest[1..],
-        &["work", "out", "only", "sizes", "runs", "manifest"],
+        &[
+            "work", "out", "only", "sizes", "runs", "manifest", "results",
+        ],
         &[],
     )?;
     args.no_positional()?;
@@ -197,6 +200,18 @@ pub fn cli(rest: &[String]) -> Result<u8, String> {
             some_case(&args, sub, results.is_empty())?;
             emit(&args, "envs", &envs_table(&results), &results)?;
             Ok(if results.iter().all(|r| r.pass) { 0 } else { 1 })
+        }
+        "figure" => {
+            let dir = PathBuf::from(args.one("results")?.unwrap_or("bench/results"));
+            let chart = figure::svg(&figure::groups(&dir)?);
+            let out = match args.one("out")? {
+                Some(file) => PathBuf::from(file),
+                None => dir.join("verdicts.svg"),
+            };
+            std::fs::write(&out, chart)
+                .map_err(|e| format!("--out {}: cannot write the figure: {e}", out.display()))?;
+            crate::util::print_out(&format!("wrote {}\n", out.display()))?;
+            Ok(0)
         }
         "transcripts" | "heldout" => {
             let (work, _guard) = work_dir(&args)?;

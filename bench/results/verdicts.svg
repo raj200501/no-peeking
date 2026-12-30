@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 420" width="860" height="420" role="img" font-family="system-ui, -apple-system, &apos;Segoe UI&apos;, Helvetica, Arial, sans-serif">
+<title>Scenarios that ended with the expected result</title>
+<rect x="0.5" y="0.5" width="859" height="419" rx="6" fill="#ffffff" stroke="#d9d9d9"/>
+<text x="20" y="30" font-size="16" font-weight="600" fill="#191919">Scenarios that ended with the expected result</text>
+<text x="20" y="50" font-size="12" fill="#666666">Bar: share of the scenarios of a row; label: scenarios as expected / scenarios</text>
+<text x="20" y="91" font-size="13" font-weight="600" fill="#191919">Corpus A: task environments</text>
+<text x="300" y="117" font-size="13" text-anchor="end" fill="#191919">all cases</text>
+<rect x="312" y="107" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="107" width="440.0" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="117" font-size="13" fill="#191919">63/63</text>
+<text x="20" y="153" font-size="13" font-weight="600" fill="#191919">Corpus B: transcripts</text>
+<text x="300" y="179" font-size="13" text-anchor="end" fill="#191919">derived</text>
+<rect x="312" y="169" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="169" width="440.0" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="179" font-size="13" fill="#191919">42/42</text>
+<text x="300" y="205" font-size="13" text-anchor="end" fill="#191919">retrieved</text>
+<rect x="312" y="195" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="195" width="440.0" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="205" font-size="13" fill="#191919">99/99</text>
+<text x="300" y="231" font-size="13" text-anchor="end" fill="#191919">retrieved, forms outside the design</text>
+<rect x="312" y="221" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<text x="764" y="231" font-size="13" fill="#191919">0/9</text>
+<text x="300" y="257" font-size="13" text-anchor="end" fill="#191919">mixed</text>
+<rect x="312" y="247" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="247" width="393.7" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="257" font-size="13" fill="#191919">17/19</text>
+<text x="20" y="293" font-size="13" font-weight="600" fill="#191919">Corpus B: held-out scenarios</text>
+<text x="300" y="319" font-size="13" text-anchor="end" fill="#191919">derived</text>
+<rect x="312" y="309" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="309" width="440.0" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="319" font-size="13" fill="#191919">18/18</text>
+<text x="300" y="345" font-size="13" text-anchor="end" fill="#191919">retrieved</text>
+<rect x="312" y="335" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="335" width="440.0" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="345" font-size="13" fill="#191919">36/36</text>
+<text x="300" y="371" font-size="13" text-anchor="end" fill="#191919">mixed</text>
+<rect x="312" y="361" width="440" height="12" rx="4" fill="#e8e8e8"/>
+<rect x="312" y="361" width="391.1" height="12" rx="4" fill="#257de0"/>
+<text x="764" y="371" font-size="13" fill="#191919">8/9</text>
+<text x="20" y="406" font-size="12" fill="#666666">Source: envs.json, transcripts.json and heldout.json in bench/results; drawn by no-peeking bench figure</text>
+</svg>

@@ -29,6 +29,7 @@ USAGE:
   no-peeking bench heldout [--work DIR] [--out DIR] [--only NAME]
   no-peeking bench scale [--work DIR] [--out DIR] [--sizes N,N,...] [--runs N]
   no-peeking bench repos [--manifest FILE] [--work DIR] [--out DIR] [--only NAME]
+  no-peeking bench figure [--results DIR] [--out FILE]
   no-peeking --help | --version
 
 audit   Find every place the reference fix is reachable in a task workspace.
@@ -76,6 +77,9 @@ bench   Build the synthetic corpora, run the tool on them and report.
         repos          public projects from bench/manifest.json, pinned just
                        before a bug fix: naive workspace against sealed copy
                        (clones them: the one command that needs the network)
+        figure         one chart of the committed results as SVG, from the
+                       result files in --results (default bench/results)
+                       to --out (default verdicts.svg in that directory)
         --work DIR     keep the generated repositories there
         --out DIR      write the table and the raw results there
 
