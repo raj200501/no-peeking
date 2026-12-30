@@ -453,11 +453,13 @@ does not have, each with a failing test first:
   git log -p` a copied fix was `derived` and clean. A git command whose
   `-C`, `--git-dir` or `GIT_DIR` climbs out of the workspace or starts in
   the home directory no longer reads the task's history, so it is judged
-  by what it shows, and `GIT_DIR` is classified like `--git-dir`. An
-  absolute path and a `cd` out of the workspace are left as they were: a
-  transcript does not say where the workspace is, and treating every
-  absolute path as foreign would turn `git -C /testbed log -p` on the task
-  itself into a source. Both are listed as limits in docs/METHOD.md.
+  by what it shows, and `GIT_DIR` is classified like `--git-dir`, also
+  when `env` sets it. An absolute path is left as it was: a transcript
+  does not say where the workspace is, and treating every absolute path as
+  foreign would turn `git -C /testbed log -p` on the task itself into a
+  source. A `cd` out of the workspace and a `GIT_DIR` set by an earlier
+  `export` are not followed either. All three are listed as limits in
+  docs/METHOD.md.
   `--git-dir=.git` and `GIT_DIR=.git`, given at the top of the workspace,
   name its own git directory and change nothing; `--git-dir=.git` used to
   make the step a history step.

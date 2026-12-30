@@ -510,10 +510,10 @@ How to read this:
 
 * **Most of the time is git's walk of the checked-out history.** With the
   base near the tip the audit does little besides `git rev-list --objects
-  HEAD`, which the table also times by itself: 1.70 s of 2.14 s
-  at 100,010 objects. With the base near the root that walk is short, and
-  the time goes into listing the store and reading the commits and blobs
-  beyond `HEAD`: 9.53 s at 1,000,010 objects.
+  HEAD`, which the table also times by itself: 1.70 s of 2.14 s at 100,010
+  objects. With the base near the root that walk is short, and the time
+  goes into listing the store and reading the commits and blobs beyond
+  `HEAD`: 9.53 s at 1,000,010 objects.
 * **Locating the findings is cheap when the fix follows the base commit.**
   To say how a reported object can be reached, the audit walks the history
   beyond `HEAD` oldest commit first and stops when every reported object
@@ -726,7 +726,8 @@ Not done yet:
   task's own history;
 * decoding base64 and hex in observations;
 * zip64, bzip2 and xz archives;
-* tagged releases with prebuilt binaries; Windows has not been tested.
+* tagged releases with prebuilt binaries; Windows and git older than 2.43
+  have not been tested.
 
 ## License
 

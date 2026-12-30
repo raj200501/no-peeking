@@ -23,3 +23,9 @@ First version. Not tagged; there are no release binaries yet.
   the test suite fails when the tables of the generated corpora are not
   what the code prints.
 * Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`.
+* Checks: `scripts/release-check.sh` runs the README quickstart, the format
+  check, the lints, the test suite and a bench smoke run on a fresh clone.
+  The CI workflow runs the format check, the lints, the tests, the bench
+  smoke run and the demo on every push, builds with the oldest supported
+  toolchain (Rust 1.75), and builds the static binary and runs the demo
+  with it.

@@ -37,7 +37,9 @@ PROPTEST_CASES=5000 cargo test
 * No number goes into the README unless a command in the repository prints
   it. When behaviour changes, regenerate `bench/results` with the commands in
   the README and update the quoted tables; `tests/readme.rs` compares the
-  two.
+  two. `bench scale` and `bench repos` measure wall time: run them on a
+  machine that does nothing else, and expect the times to move between
+  runs.
 * Rule ids, report fields and exit codes are documented in `docs/SCHEMA.md`.
   Changing one means changing the schema version there.
 * Fixtures and examples are ordinary bug fixes in ordinary software: parsers,
