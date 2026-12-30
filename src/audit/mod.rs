@@ -68,6 +68,11 @@ pub struct Sink {
 
 impl Sink {
     pub fn push(&mut self, finding: Finding) {
+        debug_assert!(
+            crate::model::RULES.contains(&finding.rule.as_str()),
+            "rule {} is not in model::RULES",
+            finding.rule
+        );
         self.findings.push(finding);
     }
 

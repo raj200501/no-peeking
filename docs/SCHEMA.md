@@ -138,7 +138,9 @@ for strong and `note` for weak, and `properties` carries `channel`,
 ## 2. Rules
 
 Rules marked *strict* are reported only with `--strict`; they describe
-structure and need no fix.
+structure and need no fix. The ids below are the ones in `RULES` in
+`src/model.rs`; `tests/schema.rs` fails when the two lists differ, and when
+a key of a real audit, trace or seal report is not named in this document.
 
 ### git
 

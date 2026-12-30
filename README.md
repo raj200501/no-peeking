@@ -606,7 +606,8 @@ A channel:
    a `verify` command. Report structure-only observations under
    `ctx.strict`.
 4. Add unit tests in the module, at least one planted case and one decoy in
-   `src/bench/envs.rs`, and the rule to `docs/SCHEMA.md`.
+   `src/bench/envs.rs`, and the rule to `RULES` in `src/model.rs` and to
+   `docs/SCHEMA.md`; `tests/schema.rs` fails when the two lists differ.
 
 A transcript adapter:
 

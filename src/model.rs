@@ -116,6 +116,44 @@ impl Evidence {
     }
 }
 
+/// Every rule a finding can carry. docs/SCHEMA.md describes each of them,
+/// and tests/schema.rs fails when the two lists differ. A finding with a rule
+/// that is not listed here stops a debug build.
+pub const RULES: &[&str] = &[
+    "git.fix-commit-present",
+    "git.fix-reachable-from-ref",
+    "git.post-fix-blob",
+    "git.post-fix-blob-prefix",
+    "git.fix-content",
+    "git.lfs-object",
+    "git.linked-worktree",
+    "git.ref-after-cutoff",
+    "git.commit-after-cutoff",
+    "git.head-after-cutoff",
+    "git.extra-objects",
+    "git.history-present",
+    "git.extra-ref",
+    "git.pseudo-ref",
+    "git.reflog",
+    "git.alternates",
+    "git.shallow",
+    "git.bundle-present",
+    "git.nested-repository",
+    "git.lfs-objects-present",
+    "files.post-fix-copy",
+    "files.fix-applied",
+    "files.fix-content",
+    "files.cache-present",
+    "files.leftover-present",
+    "files.symlink-outside",
+    "time.file-after-cutoff",
+    "time.archive-after-cutoff",
+    "time.package-after-cutoff",
+    "tests.hidden-test-present",
+    "tests.hidden-test-content",
+    "tests.hidden-test-path",
+];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Finding {
     /// Stable rule identifier, for example `git.fix-commit-present`.
