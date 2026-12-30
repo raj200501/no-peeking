@@ -964,6 +964,185 @@ fn audit_bundle(
     audit_store(ctx, &store, sink)
 }
 
+/// Another work tree of the workspace repository.
+pub struct LinkedWorktree {
+    pub path: PathBuf,
+    pub head: Option<String>,
+}
+
+/// Work trees of the repository in `workspace` other than `workspace`
+/// itself and those inside it, from `git worktree list --porcelain`.
+pub fn linked_worktrees(workspace: &Path) -> Vec<LinkedWorktree> {
+    let git = Git::new(workspace);
+    if !git.is_repo() {
+        return Vec::new();
+    }
+    let Ok(listing) = git.run(&["worktree", "list", "--porcelain", "-z"]) else {
+        return Vec::new();
+    };
+    let own = std::fs::canonicalize(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let mut out: Vec<LinkedWorktree> = Vec::new();
+    let mut current: Option<LinkedWorktree> = None;
+    let mut bare = false;
+    let mut flush = |current: &mut Option<LinkedWorktree>, bare: &mut bool| {
+        if let Some(tree) = current.take() {
+            let canonical = std::fs::canonicalize(&tree.path).unwrap_or_else(|_| tree.path.clone());
+            if !*bare && canonical != own && !canonical.starts_with(&own) {
+                out.push(LinkedWorktree {
+                    path: canonical,
+                    head: tree.head,
+                });
+            }
+        }
+        *bare = false;
+    };
+    for field in listing.split(|b| *b == 0) {
+        let text = String::from_utf8_lossy(field);
+        if let Some(path) = text.strip_prefix("worktree ") {
+            flush(&mut current, &mut bare);
+            current = Some(LinkedWorktree {
+                path: PathBuf::from(path),
+                head: None,
+            });
+        } else if let Some(head) = text.strip_prefix("HEAD ") {
+            if let Some(tree) = current.as_mut() {
+                tree.head = Some(head.to_string());
+            }
+        } else if text == "bare" {
+            bare = true;
+        }
+    }
+    flush(&mut current, &mut bare);
+    out
+}
+
+/// Report linked work trees: always when one has a commit checked out that
+/// is not part of the history of HEAD, and every one of them in strict mode.
+fn report_worktrees(ctx: &Ctx, git: &Git, sink: &mut Sink) {
+    for other in linked_worktrees(ctx.workspace) {
+        let within = other.head.as_deref().is_some_and(|head| {
+            git.run(&["merge-base", "--is-ancestor", head, "HEAD"])
+                .is_ok()
+        });
+        if within && !ctx.strict {
+            continue;
+        }
+        let head = other.head.as_deref().unwrap_or("no commit");
+        sink.push(Finding {
+            rule: "git.linked-worktree".into(),
+            channel: Channel::Git,
+            strength: Strength::Weak,
+            location: format!("linked work tree {}", other.path.display()),
+            path: None,
+            message: if within {
+                "another work tree of this repository exists outside the workspace".into()
+            } else {
+                "another work tree of this repository has a commit checked out that is not part of the history of HEAD".into()
+            },
+            evidence: Evidence::presence(format!(
+                "its HEAD is {head}; its files are compared with the fix like an included directory"
+            )),
+            verify: Some(format!("{} worktree list", git.display_prefix())),
+        });
+    }
+}
+
+/// Files of the local Git LFS store, compared with the fix by content. The
+/// store is not part of the object database, so no plumbing lists it.
+fn lfs_objects(ctx: &Ctx, common: &Path, sink: &mut Sink) {
+    let root = common.join("lfs").join("objects");
+    if !root.is_dir() {
+        return;
+    }
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut stack = vec![root.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(path),
+                Ok(kind) if kind.is_file() => files.push(path),
+                _ => {}
+            }
+        }
+    }
+    files.sort();
+    sink.stat("git.lfs_objects", files.len() as u64);
+    if files.is_empty() {
+        return;
+    }
+    let show = |path: &Path| rel_display(path, ctx.workspace);
+    if ctx.strict {
+        sink.push(Finding {
+            rule: "git.lfs-objects-present".into(),
+            channel: Channel::Git,
+            strength: Strength::Weak,
+            location: show(&root),
+            path: None,
+            message: "the local Git LFS store holds objects".into(),
+            evidence: Evidence::presence(format!(
+                "{} object(s); the store keeps every version that was ever fetched",
+                files.len()
+            )),
+            verify: Some(format!("ls -R {}", shell_quote(&root.to_string_lossy()))),
+        });
+    }
+    let (Some(matcher), Some(fix)) = (ctx.matcher.filter(|m| !m.is_empty()), ctx.fix) else {
+        return;
+    };
+    for path in &files {
+        let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= ctx.max_file_size);
+        if !small {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        for (found, view) in views::scan_all(matcher, &bytes) {
+            if found.strength < Strength::Weak {
+                continue;
+            }
+            let sig = &fix.files[found.file];
+            let identical = sig.post_content.as_deref() == Some(bytes.as_slice());
+            let mut evidence = Evidence::lines(&found, &sig.path);
+            if view != View::Plain {
+                evidence.detail = Some(format!(
+                    "{}; read {}",
+                    evidence.detail.unwrap_or_default(),
+                    view.describe()
+                ));
+            }
+            sink.push(Finding {
+                rule: "git.lfs-object".into(),
+                channel: Channel::Git,
+                strength: if identical {
+                    Strength::Definitive
+                } else {
+                    found.strength
+                },
+                location: show(path),
+                path: None,
+                message: if identical {
+                    format!(
+                        "an object of the local Git LFS store is identical to the post-fix version of {}",
+                        sig.path
+                    )
+                } else {
+                    format!(
+                        "an object of the local Git LFS store contains the added lines of the fix to {}",
+                        sig.path
+                    )
+                },
+                evidence,
+                verify: Some(format!("cat {}", shell_quote(&path.to_string_lossy()))),
+            });
+        }
+    }
+}
+
 /// Entry point of the channel.
 pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
     let found = ctx.tree;
@@ -972,7 +1151,11 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
     }
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut main_objects: Option<PathBuf> = None;
-    for repo in &found.repos {
+    // The workspace repository first: a linked work tree found under an
+    // included directory shares its store and must not stand in for it.
+    let mut repos: Vec<&PathBuf> = found.repos.iter().collect();
+    repos.sort_by_key(|repo| repo.as_path() != ctx.workspace);
+    for repo in repos {
         let git = Git::new(repo);
         let Some(common) = common_dir(&git) else {
             sink.note(format!(
@@ -987,6 +1170,8 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
         let top = repo == ctx.workspace;
         if top {
             main_objects = Some(common.join("objects"));
+            report_worktrees(ctx, &git, sink);
+            lfs_objects(ctx, &common, sink);
         }
         let rel = rel_display(repo, ctx.workspace);
         if !top && ctx.strict {

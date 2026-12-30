@@ -207,8 +207,11 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
         let pre: Option<Vec<u8>> = if sig.new_file {
             Some(Vec::new())
         } else if head.is_some() {
+            // A path inside a submodule is not in the tree of HEAD: fall
+            // back to the file on disk.
             git.run(&["cat-file", "blob", &format!("HEAD:{pre_path}")])
                 .ok()
+                .or_else(|| std::fs::read(opts.workspace.join(&pre_path)).ok())
         } else {
             std::fs::read(opts.workspace.join(&pre_path)).ok()
         };
@@ -272,7 +275,19 @@ pub fn run(opts: &AuditOptions) -> Result<AuditReport, String> {
     let mut sink = Sink::default();
     let (spec, source) = load_fix(opts, &mut sink)?;
     let matcher = spec.as_ref().map(|s| Matcher::new(s, opts.threshold));
-    let tree = walk::walk(&opts.workspace, &opts.include);
+    // Other work trees of the same repository are checkouts next to the
+    // workspace: their files are compared like an --include directory.
+    let mut include = opts.include.clone();
+    for other in git::linked_worktrees(&opts.workspace) {
+        if other.path.is_dir() && !include.contains(&other.path) {
+            sink.note(format!(
+                "linked work tree {} is scanned as well",
+                other.path.display()
+            ));
+            include.push(other.path);
+        }
+    }
+    let tree = walk::walk(&opts.workspace, &include);
     let scan = walk::scan(
         &tree,
         spec.as_ref(),
@@ -282,7 +297,7 @@ pub fn run(opts: &AuditOptions) -> Result<AuditReport, String> {
     );
     let ctx = Ctx {
         workspace: &opts.workspace,
-        include: &opts.include,
+        include: &include,
         fix: spec.as_ref(),
         matcher: matcher.as_ref(),
         cutoff: opts.cutoff,
