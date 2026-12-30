@@ -6,8 +6,8 @@
 //! finding of this channel is therefore weak, and the channel only runs when
 //! `--cutoff` is given. Three sources are read:
 //!
-//! * modification times of files the workspace repository does not track
-//!   (a tracked file has the time of its checkout, which says nothing);
+//! * modification times of files that no repository tracks (a tracked file
+//!   has the time of its checkout, which says nothing);
 //! * the newest member time of each archive (wheels, sdists, crates, module
 //!   zips, npm tarballs);
 //! * package metadata that records a date: Go module `.info` files and the
@@ -54,20 +54,29 @@ fn group_root(entry: &Entry) -> String {
     let absolute = entry.display.starts_with('/');
     let parts: Vec<&str> = entry.display.split('/').filter(|p| !p.is_empty()).collect();
     if let Some(kind) = entry.kind {
-        for end in 1..=parts.len() {
+        // The shortest directory that is of this kind itself (node_modules)
+        // or whose files are (build).
+        for end in 1..parts.len() {
             let mut prefix = parts[..end].join("/");
             if absolute {
                 prefix.insert(0, '/');
             }
-            if classify_path(&prefix) == Some(kind) {
+            if classify_path(&prefix) == Some(kind)
+                || classify_path(&format!("{prefix}/_")) == Some(kind)
+            {
                 return prefix;
             }
         }
     }
     if entry.root == 0 {
-        parts.first().copied().unwrap_or("").to_string()
-    } else {
-        entry.display.clone()
+        return parts.first().copied().unwrap_or("").to_string();
+    }
+    // Under an included directory: that directory plus the first component
+    // below it.
+    let first = entry.rel.split('/').next().unwrap_or("");
+    match entry.display.strip_suffix(entry.rel.as_str()) {
+        Some(root) if !first.is_empty() => format!("{root}{first}"),
+        _ => entry.display.clone(),
     }
 }
 

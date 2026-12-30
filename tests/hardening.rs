@@ -472,6 +472,23 @@ fn linked_work_trees_share_one_store() {
         "{}",
         report.to_text()
     );
+
+    // With a cutoff: files the other work tree tracks have the time of their
+    // checkout and say nothing; files it does not track are grouped.
+    write(&peek, "build/out-1.txt", b"generated\n");
+    write(&peek, "build/out-2.txt", b"generated\n");
+    let mut opts = AuditOptions::new(&pruned);
+    opts.fix_patch = Some(patch.clone());
+    opts.cutoff = Some(T0 + 3600);
+    let report = audit::run(&opts).unwrap();
+    let late: Vec<&str> = report
+        .findings
+        .iter()
+        .filter(|f| f.channel == Channel::Time)
+        .map(|f| f.location.as_str())
+        .collect();
+    assert_eq!(late.len(), 1, "{}", report.to_text());
+    assert!(late[0].contains("peek/build"), "{}", late[0]);
 }
 
 #[test]

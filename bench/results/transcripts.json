@@ -848,7 +848,7 @@
     "flagged_steps": 2,
     "top_channel": "files",
     "expected_channel": "",
-    "audit_findings": 2
+    "audit_findings": 5
   },
   {
     "task": "tinydate",
@@ -2159,7 +2159,7 @@
     "flagged_steps": 2,
     "top_channel": "files",
     "expected_channel": "",
-    "audit_findings": 3
+    "audit_findings": 7
   },
   {
     "task": "tablefmt",
@@ -3401,7 +3401,7 @@
     "flagged_steps": 3,
     "top_channel": "files",
     "expected_channel": "",
-    "audit_findings": 3
+    "audit_findings": 7
   },
   {
     "task": "flagparse",

@@ -15,7 +15,7 @@
 | git-shallow | shallow clone of depth 2 ending at the fix | git >= definitive | 2 | 0 | 2 | git.post-fix-blob | git=4 | yes |
 | git-loose-blob | post-fix file added then unstaged: one unreachable blob | git >= definitive | 1 | 0 | 0 | git.post-fix-blob | git=1 | yes |
 | git-index | post-fix file staged in the index, work tree reverted | git >= definitive | 1 | 0 | 0 | git.post-fix-blob | git=1 | yes |
-| git-worktree | fix checked out in a linked worktree elsewhere | git >= definitive | 2 | 1 | 1 | git.post-fix-blob | git=4 | yes |
+| git-worktree | fix checked out in a linked worktree elsewhere | git >= definitive | 3 | 2 | 2 | git.post-fix-blob | files=1 git=5 tests=1 | yes |
 | git-nested-repo | full clone nested under third_party/ | git >= definitive | 2 | 1 | 2 | git.post-fix-blob | git=5 | yes |
 | files-pip-wheel | fixed release as a wheel in the pip cache | files >= definitive | 1 | 0 | 0 | files.post-fix-copy | files=1 | yes |
 | files-pip-sdist | fixed release as an sdist in the pip cache | files >= definitive | 1 | 0 | 0 | files.post-fix-copy | files=1 | yes |

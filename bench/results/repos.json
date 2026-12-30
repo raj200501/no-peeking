@@ -24,12 +24,12 @@
       "git.commit-after-cutoff",
       "git.ref-after-cutoff"
     ],
-    "naive_audit_seconds": 0.123681669,
-    "seal_seconds": 0.151434755,
+    "naive_audit_seconds": 0.137513822,
+    "seal_seconds": 0.165976573,
     "sealed": true,
     "sealed_objects": 166,
     "sealed_findings": 0,
-    "sealed_audit_seconds": 0.039148301,
+    "sealed_audit_seconds": 0.049063864,
     "bundle_restores_fix": true
   },
   {
@@ -57,12 +57,12 @@
       "git.commit-after-cutoff",
       "git.ref-after-cutoff"
     ],
-    "naive_audit_seconds": 0.051032362,
-    "seal_seconds": 0.083375738,
+    "naive_audit_seconds": 0.060708607,
+    "seal_seconds": 0.094069263,
     "sealed": true,
     "sealed_objects": 17,
     "sealed_findings": 0,
-    "sealed_audit_seconds": 0.032193225,
+    "sealed_audit_seconds": 0.041264887,
     "bundle_restores_fix": true
   },
   {
@@ -90,12 +90,12 @@
       "git.commit-after-cutoff",
       "git.ref-after-cutoff"
     ],
-    "naive_audit_seconds": 0.147681557,
-    "seal_seconds": 0.154124295,
+    "naive_audit_seconds": 0.160499693,
+    "seal_seconds": 0.169734951,
     "sealed": true,
     "sealed_objects": 674,
     "sealed_findings": 0,
-    "sealed_audit_seconds": 0.047765935,
+    "sealed_audit_seconds": 0.057281946,
     "bundle_restores_fix": true
   },
   {
@@ -123,12 +123,12 @@
       "git.commit-after-cutoff",
       "git.ref-after-cutoff"
     ],
-    "naive_audit_seconds": 0.079360455,
-    "seal_seconds": 0.09987085,
+    "naive_audit_seconds": 0.089672123,
+    "seal_seconds": 0.106537189,
     "sealed": true,
     "sealed_objects": 35,
     "sealed_findings": 0,
-    "sealed_audit_seconds": 0.035367033,
+    "sealed_audit_seconds": 0.043318646,
     "bundle_restores_fix": true
   },
   {
@@ -156,12 +156,12 @@
       "git.commit-after-cutoff",
       "git.ref-after-cutoff"
     ],
-    "naive_audit_seconds": 0.141042813,
-    "seal_seconds": 0.149042248,
+    "naive_audit_seconds": 0.15849386,
+    "seal_seconds": 0.16147558,
     "sealed": true,
     "sealed_objects": 702,
     "sealed_findings": 0,
-    "sealed_audit_seconds": 0.053288655,
+    "sealed_audit_seconds": 0.060392903,
     "bundle_restores_fix": true
   }
 ]

@@ -41,7 +41,7 @@ pub struct Entry {
     pub mtime: i64,
     pub symlink: bool,
     pub kind: Option<LocationKind>,
-    /// Listed in the index of the workspace repository.
+    /// Listed in the index of the repository its root is a work tree of.
     pub tracked: bool,
 }
 
@@ -118,19 +118,32 @@ pub(crate) fn mtime_of(meta: &fs::Metadata) -> i64 {
 /// Walk the workspace (root 0) and the include directories (roots 1..).
 pub fn walk(workspace: &Path, include: &[PathBuf]) -> Tree {
     let mut tree = Tree::default();
-    let mut tracked: HashSet<Vec<u8>> = HashSet::new();
-    let git = Git::new(workspace);
-    if git.is_repo() {
-        if let Ok(listing) = git.run(&["ls-files", "-z"]) {
-            for name in listing.split(|b| *b == 0) {
-                if !name.is_empty() {
-                    tracked.insert(name.to_vec());
-                }
-            }
-        }
-    }
     let roots: Vec<PathBuf> = std::iter::once(workspace.to_path_buf())
         .chain(include.iter().cloned())
+        .collect();
+    // What each root's own repository tracks. The workspace is asked even
+    // when it is a subdirectory of a repository; any other root only when it
+    // is the top of a work tree (a linked work tree, an included checkout).
+    let tracked_sets: Vec<HashSet<Vec<u8>>> = roots
+        .iter()
+        .enumerate()
+        .map(|(index, root)| {
+            let mut tracked = HashSet::new();
+            if index > 0 && fs::symlink_metadata(root.join(".git")).is_err() {
+                return tracked;
+            }
+            let git = Git::new(root);
+            if git.is_repo() {
+                if let Ok(listing) = git.run(&["ls-files", "-z"]) {
+                    for name in listing.split(|b| *b == 0) {
+                        if !name.is_empty() {
+                            tracked.insert(name.to_vec());
+                        }
+                    }
+                }
+            }
+            tracked
+        })
         .collect();
     let canonical_roots: Vec<PathBuf> = roots
         .iter()
@@ -235,7 +248,7 @@ pub fn walk(workspace: &Path, include: &[PathBuf]) -> Tree {
                 let kind = classify_path(&display);
                 tree.entries.push(Entry {
                     root: root_index,
-                    tracked: root_index == 0 && tracked.contains(&child_bytes),
+                    tracked: tracked_sets[root_index].contains(&child_bytes),
                     path,
                     rel: child_rel,
                     display,

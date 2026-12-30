@@ -10,13 +10,13 @@
     "tracked_files": 27,
     "seal_seconds": null,
     "audit_seconds": [
-      0.049311296,
-      0.046236127,
-      0.044472131
+      0.052587624,
+      0.052829883,
+      0.057372369
     ],
-    "audit_median_seconds": 0.046236127,
-    "rev_list_seconds": 0.004420622,
-    "peak_rss_mib": 4.47265625,
+    "audit_median_seconds": 0.052829883,
+    "rev_list_seconds": 0.005948401,
+    "peak_rss_mib": 4.61328125,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -32,13 +32,13 @@
     "tracked_files": 17,
     "seal_seconds": null,
     "audit_seconds": [
-      0.050851692,
-      0.048666341,
-      0.046192083
+      0.0545309,
+      0.051673163,
+      0.056595406
     ],
-    "audit_median_seconds": 0.048666341,
-    "rev_list_seconds": 0.002728105,
-    "peak_rss_mib": 4.72265625,
+    "audit_median_seconds": 0.0545309,
+    "rev_list_seconds": 0.002257761,
+    "peak_rss_mib": 4.828125,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -52,15 +52,15 @@
     "megabytes_compared": 0.0,
     "store_mib": 0.009765625,
     "tracked_files": 17,
-    "seal_seconds": 0.096956822,
+    "seal_seconds": 0.093724683,
     "audit_seconds": [
-      0.034078742,
-      0.035631984,
-      0.033601166
+      0.039240575,
+      0.039081229,
+      0.0393899
     ],
-    "audit_median_seconds": 0.034078742,
-    "rev_list_seconds": 0.002276253,
-    "peak_rss_mib": 4.34765625,
+    "audit_median_seconds": 0.039240575,
+    "rev_list_seconds": 0.002248313,
+    "peak_rss_mib": 4.48046875,
     "findings": 0,
     "definitive": 0,
     "exit_code": 0
@@ -76,13 +76,13 @@
     "tracked_files": 17,
     "seal_seconds": null,
     "audit_seconds": [
-      0.085741033,
-      0.079718492,
-      0.082131404
+      0.087047359,
+      0.094490233,
+      0.089233357
     ],
-    "audit_median_seconds": 0.082131404,
-    "rev_list_seconds": 0.002717486,
-    "peak_rss_mib": 4.74609375,
+    "audit_median_seconds": 0.089233357,
+    "rev_list_seconds": 0.002844629,
+    "peak_rss_mib": 4.796875,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -98,13 +98,13 @@
     "tracked_files": 207,
     "seal_seconds": null,
     "audit_seconds": [
-      0.138049857,
-      0.134550136,
-      0.136739768
+      0.126878062,
+      0.132093648,
+      0.134857719
     ],
-    "audit_median_seconds": 0.136739768,
-    "rev_list_seconds": 0.039289372,
-    "peak_rss_mib": 5.29296875,
+    "audit_median_seconds": 0.132093648,
+    "rev_list_seconds": 0.037236865,
+    "peak_rss_mib": 5.41015625,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -120,12 +120,12 @@
     "tracked_files": 107,
     "seal_seconds": null,
     "audit_seconds": [
-      0.139027921,
-      0.143688396,
-      0.164495594
+      0.14706036,
+      0.138476143,
+      0.132786586
     ],
-    "audit_median_seconds": 0.143688396,
-    "rev_list_seconds": 0.004930538,
+    "audit_median_seconds": 0.138476143,
+    "rev_list_seconds": 0.003192357,
     "peak_rss_mib": 7.0625,
     "findings": 2,
     "definitive": 1,
@@ -140,15 +140,15 @@
     "megabytes_compared": 0.0,
     "store_mib": 0.0439453125,
     "tracked_files": 107,
-    "seal_seconds": 0.172366684,
+    "seal_seconds": 0.155006543,
     "audit_seconds": [
-      0.037832989,
-      0.035841557,
-      0.038657749
+      0.039312264,
+      0.036810607,
+      0.036929592
     ],
-    "audit_median_seconds": 0.037832989,
-    "rev_list_seconds": 0.002228255,
-    "peak_rss_mib": 4.44921875,
+    "audit_median_seconds": 0.036929592,
+    "rev_list_seconds": 0.001966142,
+    "peak_rss_mib": 4.50390625,
     "findings": 0,
     "definitive": 0,
     "exit_code": 0
@@ -164,13 +164,13 @@
     "tracked_files": 107,
     "seal_seconds": null,
     "audit_seconds": [
-      0.562951882,
-      0.523956499,
-      0.527713902
+      0.510560132,
+      0.514000618,
+      0.533479534
     ],
-    "audit_median_seconds": 0.527713902,
-    "rev_list_seconds": 0.007596723,
-    "peak_rss_mib": 7.0546875,
+    "audit_median_seconds": 0.514000618,
+    "rev_list_seconds": 0.006957022,
+    "peak_rss_mib": 7.1328125,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -186,13 +186,13 @@
     "tracked_files": 2007,
     "seal_seconds": null,
     "audit_seconds": [
-      2.299296349,
-      2.855581101,
-      2.3212947919999998
+      2.210336806,
+      2.261931004,
+      2.209807979
     ],
-    "audit_median_seconds": 2.3212947919999998,
-    "rev_list_seconds": 1.7320120970000001,
-    "peak_rss_mib": 11.609375,
+    "audit_median_seconds": 2.210336806,
+    "rev_list_seconds": 1.733256291,
+    "peak_rss_mib": 11.94140625,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -208,13 +208,13 @@
     "tracked_files": 1007,
     "seal_seconds": null,
     "audit_seconds": [
-      2.793761289,
-      3.072937541,
-      2.65984181
+      2.245483068,
+      2.157970474,
+      2.210876066
     ],
-    "audit_median_seconds": 2.793761289,
-    "rev_list_seconds": 0.039742797,
-    "peak_rss_mib": 28.3203125,
+    "audit_median_seconds": 2.210876066,
+    "rev_list_seconds": 0.036421072,
+    "peak_rss_mib": 28.65234375,
     "findings": 2,
     "definitive": 1,
     "exit_code": 1
@@ -228,15 +228,15 @@
     "megabytes_compared": 0.0,
     "store_mib": 0.3779296875,
     "tracked_files": 1007,
-    "seal_seconds": 2.3650883990000002,
+    "seal_seconds": 2.18612402,
     "audit_seconds": [
-      0.053086175,
-      0.056364407,
-      0.055637484
+      0.051740862,
+      0.051557372,
+      0.053836258
     ],
-    "audit_median_seconds": 0.055637484,
-    "rev_list_seconds": 0.002913827,
-    "peak_rss_mib": 4.9296875,
+    "audit_median_seconds": 0.051740862,
+    "rev_list_seconds": 0.002473669,
+    "peak_rss_mib": 5.04296875,
     "findings": 0,
     "definitive": 0,
     "exit_code": 0
