@@ -11,6 +11,7 @@ cargo test
 cargo build --release
 target/release/no-peeking bench envs
 target/release/no-peeking bench transcripts
+target/release/no-peeking bench heldout
 target/release/no-peeking bench scale --sizes 1000 --runs 1
 sh examples/demo.sh
 ```

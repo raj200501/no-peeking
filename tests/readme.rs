@@ -109,6 +109,7 @@ fn benchmark_tables_are_rows_of_the_committed_results() {
     for (name, least) in [
         ("envs.md", 9),
         ("transcripts.md", 17),
+        ("heldout.md", 16),
         ("scale.md", 14),
         ("repos.md", 8),
     ] {
@@ -149,6 +150,7 @@ fn corpus_sizes_in_the_readme_are_those_of_the_results() {
     for (file, phrase) in [
         ("envs.json", "small workspaces"),
         ("transcripts.json", "transcripts:"),
+        ("heldout.json", "held-out transcripts:"),
         ("repos.json", "MIT-licensed projects"),
     ] {
         let rows = count(file);
@@ -162,4 +164,19 @@ fn corpus_sizes_in_the_readme_are_those_of_the_results() {
             "bench/results/{file} has {rows} rows; README.md does not say \"{expected}\""
         );
     }
+
+    // The number of held-out scenarios is the number of distinct names.
+    let text = read(&root.join("bench/results/heldout.json"));
+    let rows: serde_json::Value = serde_json::from_str(&text).expect("results are JSON");
+    let names: HashSet<&str> = rows
+        .as_array()
+        .expect("an array of rows")
+        .iter()
+        .filter_map(|row| row["scenario"].as_str())
+        .collect();
+    let expected = format!("{} further scenarios", names.len());
+    assert!(
+        readme.contains(&expected),
+        "README.md does not say \"{expected}\""
+    );
 }

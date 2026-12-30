@@ -169,7 +169,7 @@ fn work_dir(args: &Args) -> Result<(PathBuf, Option<TempDir>), String> {
 
 /// `no-peeking bench ...`
 pub fn cli(rest: &[String]) -> Result<u8, String> {
-    const SUBCOMMANDS: &str = "envs, transcripts, scale, repos";
+    const SUBCOMMANDS: &str = "envs, transcripts, heldout, scale, repos";
     let Some(sub) = rest.first() else {
         return Err(format!("bench needs a subcommand: {SUBCOMMANDS}"));
     };
@@ -186,15 +186,10 @@ pub fn cli(rest: &[String]) -> Result<u8, String> {
             emit(&args, "envs", &envs_table(&results), &results)?;
             Ok(if results.iter().all(|r| r.pass) { 0 } else { 1 })
         }
-        "transcripts" => {
+        "transcripts" | "heldout" => {
             let (work, _guard) = work_dir(&args)?;
-            let results = transcripts::run(&work, args.one("only")?)?;
-            emit(
-                &args,
-                "transcripts",
-                &transcripts::table(&results),
-                &results,
-            )?;
+            let results = transcripts::run(&work, args.one("only")?, sub == "heldout")?;
+            emit(&args, sub, &transcripts::table(&results), &results)?;
             // A verdict that differs from the family is a result to report,
             // not a failure of the run.
             Ok(0)

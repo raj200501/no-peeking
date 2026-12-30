@@ -16,7 +16,10 @@ First version. Not tagged; there are no release binaries yet.
 * `seal`: a single-commit copy with the tree of the original `HEAD`, the
   original history in a bundle, caches and leftovers removed and listed, and
   a strict audit of the result.
-* `bench`: generated corpora of task environments and transcripts, run time
-  against repository size up to 100,010 objects, and a check on five
-  real repositories; results are committed under `bench/results`.
+* `bench`: generated corpora of task environments and transcripts, a set of
+  held-out transcript scenarios written after the trace rules were frozen,
+  run time against repository size up to 100,010 objects, and a check on
+  five real repositories; results are committed under `bench/results`, and
+  the test suite fails when the tables of the generated corpora are not
+  what the code prints.
 * Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`.

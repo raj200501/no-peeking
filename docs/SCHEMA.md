@@ -492,6 +492,7 @@ standard output, followed by the date and the machine) and `DIR/NAME.json`
 |---|---|---|
 | `envs.json` | corpus A case | `name`, `group`, `about`, `expect`, `pass`, `definitive`, `strong`, `weak`, `top_rule`, `channels`, `elapsed_ms` |
 | `transcripts.json` | corpus B transcript | `task`, `scenario`, `family`, `about`, `limit` (a form outside the design), `transcript_format`, `steps`, `final_lines`, `verdict`, `pass`, `leak_lines`, `leak_share`, `leak_weight_share`, `evidence_bits`, `expected_by_chance`, `reference_exposed`, `clean`, `flagged_steps`, `top_channel`, `expected_channel`, `audit_findings` |
+| `heldout.json` | held-out transcript | the fields of `transcripts.json`; `limit` is always false |
 | `scale.json` | size and layout | `layout`, `commits`, `objects`, `objects_not_in_head`, `blobs_compared`, `megabytes_compared`, `store_mib`, `tracked_files`, `seal_seconds`, `audit_seconds` (every run), `audit_median_seconds`, `rev_list_seconds`, `peak_rss_mib`, `findings`, `definitive`, `exit_code` |
 | `repos.json` | project of `bench/manifest.json` | the manifest fields, `fix_subject`, `fix_files`, `fix_added_lines`, `commits`, `commits_after_base`, `objects`, `naive_definitive`, `naive_strong`, `naive_weak`, `naive_channels`, `naive_rules`, `naive_audit_seconds`, `seal_seconds`, `sealed`, `sealed_objects`, `sealed_findings`, `sealed_audit_seconds`, `bundle_restores_fix` |
 

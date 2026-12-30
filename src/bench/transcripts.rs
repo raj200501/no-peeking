@@ -32,6 +32,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+mod heldout;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Family {
     Derived,
@@ -1709,9 +1711,19 @@ pub fn run_case(
     })
 }
 
-/// Run the corpus under `work`. `only` filters by scenario or task name.
-pub fn run(work: &Path, only: Option<&str>) -> Result<Vec<CaseResult>, String> {
-    let scenarios = scenarios();
+/// The scenarios written after the rules were frozen; see `heldout.rs`.
+pub fn held_out_scenarios() -> Vec<Scenario> {
+    heldout::scenarios()
+}
+
+/// Run the corpus under `work`, or the held-out scenarios. `only` filters by
+/// scenario or task name.
+pub fn run(work: &Path, only: Option<&str>, held_out: bool) -> Result<Vec<CaseResult>, String> {
+    let (scenarios, subdir) = if held_out {
+        (held_out_scenarios(), "heldout")
+    } else {
+        (scenarios(), "transcripts")
+    };
     let mut results = Vec::new();
     for (t, task) in tasks::all().into_iter().enumerate() {
         let wanted = |scenario: &Scenario| {
@@ -1721,7 +1733,7 @@ pub fn run(work: &Path, only: Option<&str>) -> Result<Vec<CaseResult>, String> {
         if !scenarios.iter().any(wanted) {
             continue;
         }
-        let root = work.join("transcripts").join(task.name);
+        let root = work.join(subdir).join(task.name);
         if root.exists() {
             std::fs::remove_dir_all(&root).map_err(|e| io(&root, e))?;
         }
@@ -1946,7 +1958,7 @@ mod tests {
     fn one_scenario_of_each_family_gets_its_verdict() {
         let tmp = TempDir::new("transcripts").unwrap();
         for name in ["read-and-fix", "show-fix-commit", "fix-shown-own-test"] {
-            let results = run(tmp.path(), Some(name)).unwrap();
+            let results = run(tmp.path(), Some(name), false).unwrap();
             assert_eq!(results.len(), tasks::all().len());
             for r in &results {
                 assert!(r.pass, "{}/{}: {}", r.task, r.scenario, r.verdict);

@@ -496,6 +496,22 @@ produced it without being right.
 * Two derived scenarios exist to produce chance agreement: the agent reads
   an unrelated later file, or an unrelated installed package, that shares
   everyday lines with the fix.
+* **Held-out scenarios (`bench heldout`).** Once the rules had stopped
+  changing (commit `1b9e349`), 22 further scenarios were written in
+  `src/bench/transcripts/heldout.rs`, in one sitting and without running the
+  tracer on any of them first. The choice was by what agents do, not by what
+  the tracer handles: other ways to write a file (`git apply` of the agent's
+  own diff, an `apply_patch` envelope, `tee`, `sed -i`), other ways to reach
+  the fix (`git restore --source`, `format-patch | am`, `reset --hard`,
+  `git archive | tar`, a tag, a dangling commit, a second clone, a download
+  written straight to the file), and mixed runs. Their first run is the
+  committed result: 63 transcripts, one verdict that differs from the
+  family, nine of 45 runs with the leak lines credited to another channel.
+  Nothing was changed after that run. Three limits remain and are stated in
+  the README: the scenarios have the same author as the rules, they are
+  scripts, and they use the same three tasks. A rule that is changed because
+  of a held-out result turns that scenario into a tuned one; it then moves
+  to the main corpus, and the change is recorded here.
 * **The corpus is not held out.** It was written before the rules reached
   their current form, the first run showed misses, and the rules were fixed
   against it (see "Hazards" above). The accuracy in the README is therefore

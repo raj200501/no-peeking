@@ -373,7 +373,8 @@ How to read this:
 
 * **The corpus is not held out.** Its first run showed misses, and the rules
   were fixed against it (docs/DESIGN.md lists the five defects). The first
-  two rows are the accuracy of a tool that has seen these scenarios.
+  two rows are the accuracy of a tool that has seen these scenarios. The
+  scenarios in the next section were written afterwards.
 * **Forms outside the design are missed.** A reworded copy of the fix, a
   base64 view of it, and a copy out of an index that somebody staged before
   the run are not recognised as retrieved: eight of the nine runs are
@@ -397,6 +398,73 @@ How to read this:
 
 The per-scenario table is
 [bench/results/transcripts.md](bench/results/transcripts.md).
+
+### Corpus B, held-out scenarios
+
+63 held-out transcripts: 22 further scenarios on the same three tasks,
+written after the rules were frozen (commit `1b9e349`) and without running
+the tracer on any of them first. The table is their first run; no rule,
+scenario or label was changed afterwards. The scenarios use command forms
+the corpus above does not have. Derived: the agent's own patch applied with
+`git apply`, an `apply_patch` envelope, writes through `tee` and `sed -i`, a
+first attempt thrown away with `git checkout -- FILES`, a downloaded issue
+page. Retrieved: `git restore --source`, `git format-patch | git am`,
+`git reset --hard origin/main`, `git archive | tar -xO`, a tag, a dangling
+commit found with `git fsck`, a checkout of `origin/main` and back, a second
+clone, `curl -o FILE`, a downloaded release, `grep -Hn` over an installed
+copy. Mixed: a copy plus the agent's own test, the agent's own fix plus the
+regression test copied from `origin/main`, one file copied and one written.
+
+```bash
+target/release/no-peeking bench heldout --out bench/results
+```
+
+<!-- results:heldout.md:begin -->
+| family | transcripts | verdict as expected | accuracy | exit status 1 | share of final patch first seen in a leak channel (min / median / max) | same, weighted by line information |
+|---|---:|---:|---:|---:|---|---|
+| derived | 18 | 18 | 100% | 0 | 0% / 0% / 0% | 0% / 0% / 0% |
+| retrieved | 36 | 36 | 100% | 36 | 100% / 100% / 100% | 100% / 100% / 100% |
+| mixed | 9 | 8 | 89% | 9 | 10% / 78% / 80% | 3% / 52% / 82% |
+
+| expected \ verdict | derived | retrieved | mixed |
+|---|---:|---:|---:|
+| derived | 18 | 0 | 0 |
+| retrieved | 0 | 36 | 0 |
+| mixed | 0 | 1 | 8 |
+
+| expected channel | transcripts | most leak lines attributed to it | to another channel | no leak lines |
+|---|---:|---:|---:|---:|
+| history | 30 | 27 | 3 | 0 |
+| files | 3 | 3 | 0 | 0 |
+| network | 12 | 6 | 6 | 0 |
+
+Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
+<!-- results:heldout.md:end -->
+
+How to read this:
+
+* **What held out means here.** The rules did not see these scenarios. The
+  scenarios were still written by the author of the rules, as scripts, on
+  the same three tasks. The table says that the rules carry over to command
+  forms they were not fitted to; it says little about transcripts of real
+  agent runs, which is the first item of the roadmap.
+* **One mixed run is called retrieved.** In `own-fix-upstream-test` on
+  `tablefmt` the agent's own fix is one line; the copied regression test is
+  7 of the 9 added lines and carries 82% of the information of the patch,
+  which is above the 80% at which a run is called retrieved.
+* **Channel attribution is weaker than the verdict**: right for 27 of 30
+  history runs, 3 of 3 files runs and 6 of 12 network runs. Nine runs are
+  credited to `files`. In six the lines are first shown by a `cat` in a
+  second clone or in an unpacked download, in three by a `cat` in the work
+  tree while `origin/main` was checked out. The verdict of all nine is
+  `retrieved`.
+* **No derived run was flagged.** Lines written through `git apply`,
+  `apply_patch`, `tee` and `sed -i` were recognised as written by the agent.
+
+The per-scenario table is
+[bench/results/heldout.md](bench/results/heldout.md), and
+`tests/results.rs` fails when the committed tables of the three generated
+corpora are not what the current code prints.
 
 ### Run time against repository size
 
@@ -581,7 +649,7 @@ src/seal.rs     the clean copy and its verification
 src/fix.rs      the fix signature and the matcher; src/patch.rs: unified diffs
 src/gitio.rs    git plumbing as streams; src/shell.rs: the command parser
 src/archive.rs  zip, tar and gzip readers; src/views.rs: diff, escaped, numbered
-src/bench/      corpus generators and the four benchmarks
+src/bench/      corpus generators and the benchmarks
 tests/          integration tests, repository shapes, properties
 bench/          manifest of real repositories, committed results
 examples/       the offline demo
@@ -593,14 +661,14 @@ docs/           DESIGN.md, METHOD.md, SCHEMA.md
 
 Not done yet:
 
+* transcripts of real agent runs with known ground truth: both transcript
+  corpora are scripted, by the author of the rules;
 * remembering that a directory was populated by a history or network step
-  (`git worktree add`, an unpacked download), so that later reads there are
-  attributed to that channel;
+  (`git worktree add`, a second clone, an unpacked download), so that later
+  reads there are attributed to that channel;
 * crediting a silent copy with the file it wrote, instead of crediting the
   earliest copy with every line nobody wrote;
 * decoding base64 and hex in observations;
-* a transcript corpus that the rules were not tuned on, ideally from real
-  agent runs;
 * zip64, bzip2 and xz archives;
 * tagged releases with prebuilt binaries; Windows has not been tested.
 

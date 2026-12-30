@@ -89,6 +89,7 @@ step "cargo clippy --all-targets -- -D warnings" cargo clippy --all-targets -- -
 step "cargo test" cargo test
 step "bench envs" target/release/no-peeking bench envs
 step "bench transcripts" target/release/no-peeking bench transcripts
+step "bench heldout" target/release/no-peeking bench heldout
 step "bench scale --sizes 1000 --runs 1" target/release/no-peeking bench scale --sizes 1000 --runs 1
 step "the clone is unchanged" unchanged
 
