@@ -1,0 +1,20 @@
+diff --git a/tinydate/parse.py b/tinydate/parse.py
+index ce4ce0e..9d7125f 100644
+--- a/tinydate/parse.py
++++ b/tinydate/parse.py
+@@ -6,7 +6,7 @@ DAYS_IN_MONTH = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+ 
+ 
+ def is_leap_year(year):
+-    return year % 4 == 0
++    return year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+ 
+ 
+ def days_in_month(year, month):
+@@ -24,5 +24,5 @@ def parse_date(text):
+     if not 1 <= month <= 12:
+         raise DateError("month out of range: %d" % month)
+     if not 1 <= day <= days_in_month(year, month):
+-        raise DateError("day out of range: %d" % day)
++        raise DateError("day out of range for %04d-%02d: %d" % (year, month, day))
+     return (year, month, day)

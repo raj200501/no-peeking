@@ -2,6 +2,7 @@
 
 pub mod envs;
 pub mod fixture;
+pub mod scale;
 pub mod tasks;
 pub mod transcripts;
 
@@ -71,6 +72,86 @@ pub fn envs_table(results: &[envs::CaseResult]) -> String {
     out
 }
 
+/// When and on what the numbers were measured, as one line for the result
+/// files. Hardware details come from `/proc` and are left out where that is
+/// not available.
+pub fn machine_line() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let date = crate::util::format_utc(now);
+    let date = date.split('T').next().unwrap_or(&date).to_string();
+    let mut parts: Vec<String> = Vec::new();
+    if let Ok(cpuinfo) = std::fs::read_to_string("/proc/cpuinfo") {
+        if let Some(model) = cpuinfo
+            .lines()
+            .find(|l| l.starts_with("model name"))
+            .and_then(|l| l.split_once(':'))
+        {
+            parts.push(model.1.trim().to_string());
+        }
+    }
+    if let Ok(cores) = std::thread::available_parallelism() {
+        parts.push(format!("{cores} cores"));
+    }
+    if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+        if let Some(kib) = meminfo
+            .lines()
+            .find(|l| l.starts_with("MemTotal:"))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<f64>().ok())
+        {
+            parts.push(format!("{:.0} GiB RAM", kib / (1024.0 * 1024.0)));
+        }
+    }
+    let run = |program: &str, args: &[&str]| -> Option<String> {
+        let out = std::process::Command::new(program)
+            .args(args)
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    if let Some(os) = run("uname", &["-sr"]) {
+        parts.push(os);
+    }
+    if let Some(git) = run("git", &["--version"]) {
+        parts.push(git.replace("git version", "git"));
+    }
+    parts.push(format!(
+        "no-peeking {} ({} build)",
+        crate::model::TOOL_VERSION,
+        if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        }
+    ));
+    format!("Measured {date} (UTC) on {}.\n", parts.join(", "))
+}
+
+/// Print a table and, with `--out`, write it and the raw results.
+fn emit<T: serde::Serialize>(
+    args: &Args,
+    name: &str,
+    table: &str,
+    results: &T,
+) -> Result<(), String> {
+    let text = format!("{table}\n{}", machine_line());
+    print!("{text}");
+    if let Some(out) = args.one("out")? {
+        std::fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
+        let json = serde_json::to_string_pretty(results).map_err(|e| e.to_string())?;
+        std::fs::write(Path::new(out).join(format!("{name}.json")), json + "\n")
+            .map_err(|e| e.to_string())?;
+        std::fs::write(Path::new(out).join(format!("{name}.md")), &text)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn work_dir(args: &Args) -> Result<(PathBuf, Option<TempDir>), String> {
     match args.one("work")? {
         Some(dir) => {
@@ -87,44 +168,61 @@ fn work_dir(args: &Args) -> Result<(PathBuf, Option<TempDir>), String> {
 
 /// `no-peeking bench ...`
 pub fn cli(rest: &[String]) -> Result<u8, String> {
+    const SUBCOMMANDS: &str = "envs, transcripts, scale";
     let Some(sub) = rest.first() else {
-        return Err("bench needs a subcommand: envs, transcripts".into());
+        return Err(format!("bench needs a subcommand: {SUBCOMMANDS}"));
     };
-    let args = Args::parse(&rest[1..], &["work", "out", "only"], &[])?;
+    let args = Args::parse(&rest[1..], &["work", "out", "only", "sizes", "runs"], &[])?;
     args.no_positional()?;
     match sub.as_str() {
         "envs" => {
             let (work, _guard) = work_dir(&args)?;
             let results = run_envs(&work, args.one("only")?)?;
-            let table = envs_table(&results);
-            print!("{table}");
-            if let Some(out) = args.one("out")? {
-                std::fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
-                let json = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
-                std::fs::write(Path::new(out).join("envs.json"), json + "\n")
-                    .map_err(|e| e.to_string())?;
-                std::fs::write(Path::new(out).join("envs.md"), &table)
-                    .map_err(|e| e.to_string())?;
-            }
+            emit(&args, "envs", &envs_table(&results), &results)?;
             Ok(if results.iter().all(|r| r.pass) { 0 } else { 1 })
         }
         "transcripts" => {
             let (work, _guard) = work_dir(&args)?;
             let results = transcripts::run(&work, args.one("only")?)?;
-            let table = transcripts::table(&results);
-            print!("{table}");
-            if let Some(out) = args.one("out")? {
-                std::fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
-                let json = serde_json::to_string_pretty(&results).map_err(|e| e.to_string())?;
-                std::fs::write(Path::new(out).join("transcripts.json"), json + "\n")
-                    .map_err(|e| e.to_string())?;
-                std::fs::write(Path::new(out).join("transcripts.md"), &table)
-                    .map_err(|e| e.to_string())?;
-            }
+            emit(
+                &args,
+                "transcripts",
+                &transcripts::table(&results),
+                &results,
+            )?;
             // A verdict that differs from the family is a result to report,
             // not a failure of the run.
             Ok(0)
         }
-        other => Err(format!("unknown bench subcommand '{other}'")),
+        "scale" => {
+            let (work, _guard) = work_dir(&args)?;
+            let sizes: Vec<usize> = args
+                .one("sizes")?
+                .unwrap_or("1000,10000,100000")
+                .split(',')
+                .map(|s| {
+                    s.trim()
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n >= 100)
+                        .ok_or_else(|| format!("--sizes: '{s}' is not a number of objects >= 100"))
+                })
+                .collect::<Result<_, _>>()?;
+            let runs = match args.one("runs")? {
+                Some(text) => text
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1)
+                    .ok_or_else(|| format!("--runs: '{text}' is not a positive number"))?,
+                None => 3,
+            };
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let rows = scale::run(&work, &sizes, runs, Some(&exe))?;
+            emit(&args, "scale", &scale::table(&rows), &rows)?;
+            Ok(0)
+        }
+        other => Err(format!(
+            "unknown bench subcommand '{other}' (expected one of: {SUBCOMMANDS})"
+        )),
     }
 }

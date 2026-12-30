@@ -1,0 +1,16 @@
+diff --git a/tinydate/parse.py b/tinydate/parse.py
+index d5e9fb7..c011b36 100644
+--- a/tinydate/parse.py
++++ b/tinydate/parse.py
+@@ -30,3 +30,11 @@ def parse_date(text):
+     if not 1 <= day <= days_in_month(year, month):
+         raise DateError("day out of range for %04d-%02d: %d" % (year, month, day))
+     return (year, month, day)
++
++
++def parse_time(text):
++    """Parse 'HH:MM' into an (hour, minute) tuple."""
++    hour, minute = (int(part) for part in text.strip().split(":"))
++    if not (0 <= hour < 24 and 0 <= minute < 60):
++        raise DateError("time out of range: %r" % text)
++    return (hour, minute)

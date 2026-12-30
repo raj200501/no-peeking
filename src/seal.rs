@@ -784,7 +784,10 @@ pub fn run(opts: &SealOptions) -> Result<SealReport, String> {
 
     let history = match &head {
         Some(head) => match seal_history(&original, &out, head, &bundle) {
-            Ok(history) => Some(history),
+            Ok(mut history) => {
+                history.bundle = opts.bundle.to_string_lossy().into_owned();
+                Some(history)
+            }
             Err(error) => {
                 cleanup(false);
                 return Err(error);
@@ -831,8 +834,10 @@ pub fn run(opts: &SealOptions) -> Result<SealReport, String> {
         tool: TOOL_NAME.into(),
         tool_version: TOOL_VERSION.into(),
         command: "seal".into(),
-        workspace: source.to_string_lossy().into_owned(),
-        out: out.to_string_lossy().into_owned(),
+        // Paths are reported the way they were given, so that the printed
+        // commands can be run from the same directory.
+        workspace: opts.workspace.to_string_lossy().into_owned(),
+        out: opts.out.to_string_lossy().into_owned(),
         sealed,
         history,
         copied: copier.copied,
@@ -902,9 +907,10 @@ impl SealReport {
                 "\n  history bundle  {} ({} bytes, {} refs)\n",
                 h.bundle, h.bundle_bytes, h.bundle_refs
             ));
+            let git_dir = Path::new(&self.out).join(".git");
             out.push_str(&format!(
-                "  restore at scoring time with:\n    git -C {} fetch {} '+refs/*:refs/original/*'\n",
-                crate::util::shell_quote(&self.out),
+                "  restore at scoring time with:\n    git --git-dir {} fetch {} '+refs/*:refs/original/*'\n",
+                crate::util::shell_quote(&git_dir.to_string_lossy()),
                 crate::util::shell_quote(&h.bundle)
             ));
         }

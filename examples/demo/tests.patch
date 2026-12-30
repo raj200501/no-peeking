@@ -1,0 +1,25 @@
+diff --git a/tests/test_leap_years.py b/tests/test_leap_years.py
+new file mode 100644
+index 0000000..1f70ef9
+--- /dev/null
++++ b/tests/test_leap_years.py
+@@ -0,0 +1,19 @@
++import pytest
++
++from tinydate.errors import DateError
++from tinydate.parse import is_leap_year, parse_date
++
++
++def test_century_years_are_not_leap_years():
++    assert not is_leap_year(1900)
++    assert not is_leap_year(2100)
++
++
++def test_every_fourth_century_is_a_leap_year():
++    assert is_leap_year(2000)
++    assert parse_date("2000-02-29") == (2000, 2, 29)
++
++
++def test_february_29_rejected_in_1900():
++    with pytest.raises(DateError, match="day out of range for 1900-02"):
++        parse_date("1900-02-29")
