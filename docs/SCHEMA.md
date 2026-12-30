@@ -280,8 +280,8 @@ file".
 |---|---|---|
 | `transcript.path`, `.format`, `.steps` | | the file, the shape it was read as (`native`, `chat`, `blocks`, `trajectory`) and the number of canonical steps |
 | `verdict` | string | `derived`, `retrieved` or `mixed` |
-| `reference_exposed` | boolean | a history, files or network step showed the reference fix (strong match) before the agent's last write |
-| `clean` | boolean | `verdict` is `derived`, `reference_exposed` is false and `totals.untraced` is 0; decides the exit status |
+| `reference_exposed` | boolean | a history, files or network step showed the reference fix (strong match) before the agent's last write. When the final patch adds no significant line, the last step that ran a command, edited a file or called another tool stands in for the last write |
+| `clean` | boolean | `verdict` is `derived`, `reference_exposed` is false, `totals.untraced` is 0, and the final patch adds lines or no step copied silently from history, files or the network; decides the exit status |
 | `reasons[]` | array of strings | why the verdict is what it is, in reading order |
 | `totals.final_lines` | integer | significant added lines of the final patch, distinct after normalization |
 | `totals.in_reference` | integer | how many of them are also added lines of the reference fix |

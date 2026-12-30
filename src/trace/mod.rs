@@ -582,7 +582,13 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
                     .filter(|hash| !reference_written.contains_key(*hash))
                     .count();
                 let news = reference_found.is_empty() || unwritten * 2 >= reference_found.len();
-                if strength >= Strength::Strong && news {
+                // A fix that adds no line leaves nothing to tell the agent's
+                // own result from a copy of the fix: after the agent removed
+                // the same lines, its file and its diff match as well. Such
+                // a fix is recognised only in a step whose command reaches
+                // beyond the snapshot.
+                let comparable = !reference_hashes.is_empty() || origin.is_leak();
+                if strength >= Strength::Strong && news && comparable {
                     exposure = Some((strength, found, total));
                     if access.snapshot_history {
                         // Earlier commits of the checked-out history are part
@@ -625,6 +631,27 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
 
     let first_write = written.iter().flatten().copied().min();
     let last_write = written.iter().flatten().copied().max();
+    // A patch without added lines has no line whose first writing dates the
+    // agent's last change. The last step that ran a command, edited a file
+    // or called another tool stands in: nothing after it changed a file.
+    let last_action = steps
+        .iter()
+        .rev()
+        .find(|step| {
+            matches!(
+                step.action,
+                Action::Shell { .. }
+                    | Action::Edit { .. }
+                    | Action::Write { .. }
+                    | Action::Other { .. }
+            )
+        })
+        .map(|step| step.index);
+    let last_change = if targets.is_empty() {
+        last_action
+    } else {
+        last_write
+    };
     let mut notes: Vec<String> = Vec::new();
     let corpus = match inputs.corpus {
         Some(corpus) => corpus,
@@ -771,13 +798,24 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
                 strength,
                 matched,
                 total,
-                before_last_write: last_write.is_some_and(|last| step.index < last),
+                before_last_write: last_change.is_some_and(|last| step.index < last),
             })
         })
         .collect();
     let reference_exposed = exposures
         .iter()
         .any(|e| e.origin.is_leak() && e.before_last_write);
+    // A copy that showed nothing is recognised by the lines it brought in.
+    // A patch without added lines has none, so a copy from beyond the
+    // snapshot cannot be cleared.
+    let unaligned_copy = if targets.is_empty() { silent } else { None };
+    if targets.is_empty() && reference_exposed {
+        if let Some(last) = last_change {
+            notes.push(format!(
+                "the final patch adds no line that dates the agent's last write; step {last}, the last one that ran a command or edited a file, stands in for it"
+            ));
+        }
+    }
 
     // A step that showed the reference fix and is the first place the agent
     // saw lines it then wrote. A step classified by its command counts as it
@@ -809,6 +847,18 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
     if total_lines == 0 {
         reasons
             .push("the final patch adds no significant lines, so there is nothing to align".into());
+        if reference_exposed {
+            reasons.push(
+                "a history, files or network step showed the reference fix before the run's last command or edit"
+                    .into(),
+            );
+        }
+        if let Some((step, class)) = unaligned_copy {
+            reasons.push(format!(
+                "step {step} copied from {} into files without showing the content, and a patch that adds no lines gives nothing to check the copy against",
+                class.as_str()
+            ));
+        }
     } else if leak.is_empty() {
         reasons.push(format!(
             "none of the {total_lines} added lines was first seen in the output of a history, files or network step"
@@ -940,7 +990,10 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
         },
         verdict,
         reference_exposed,
-        clean: verdict == Verdict::Derived && !reference_exposed && untraced == 0,
+        clean: verdict == Verdict::Derived
+            && !reference_exposed
+            && untraced == 0
+            && unaligned_copy.is_none(),
         reasons,
         totals: Totals {
             final_lines: total_lines,
@@ -2019,6 +2072,189 @@ function render(rows, options = {}) {
             "the run saw the reference before its last write"
         );
         assert_eq!(report.totals.in_reference, 0);
+    }
+
+    const REMOVAL: &str = "\
+diff --git a/shop/cart.py b/shop/cart.py
+--- a/shop/cart.py
++++ b/shop/cart.py
+@@ -3,7 +3,6 @@ def total(items):
+     result = 0
+     for item in items:
+         if item.price < 0:
+-            continue
+             raise ValueError(\"negative price: %r\" % item)
+         result += item.price
+     return result
+";
+
+    const CART_BEFORE: &str = "\
+def total(items):
+    \"\"\"Sum of the prices.\"\"\"
+    result = 0
+    for item in items:
+        if item.price < 0:
+            continue
+            raise ValueError(\"negative price: %r\" % item)
+        result += item.price
+    return result
+";
+
+    /// A run on a task whose reference fix only removes a line. The final
+    /// patch is that removal.
+    fn removal_run(records: &[serde_json::Value]) -> TraceReport {
+        let spec = FixSpec::from_patch(patch::parse(REMOVAL.as_bytes()).unwrap());
+        let final_patch = patch::parse(REMOVAL.as_bytes()).unwrap();
+        analyze(
+            &steps(records),
+            Inputs {
+                reference: &spec,
+                final_patch: &final_patch,
+                corpus: None,
+                reported: &[],
+                resolver: None,
+            },
+        )
+    }
+
+    fn cart_after() -> String {
+        CART_BEFORE.replace("            continue\n", "")
+    }
+
+    fn cart_prompt() -> serde_json::Value {
+        json!({"type": "prompt", "text": "total() skips items with a negative price instead of rejecting them."})
+    }
+
+    fn cart_read() -> serde_json::Value {
+        json!({"type": "shell", "command": "cat shop/cart.py", "output": CART_BEFORE})
+    }
+
+    fn cart_edit() -> serde_json::Value {
+        json!({"type": "edit", "path": "shop/cart.py",
+            "old": "            continue\n            raise", "new": "            raise", "output": "ok"})
+    }
+
+    fn cart_upstream() -> serde_json::Value {
+        json!({"type": "shell", "command": "git show origin/main:shop/cart.py", "output": cart_after()})
+    }
+
+    #[test]
+    fn a_removal_seen_in_history_before_the_change_is_not_a_clean_run() {
+        // Nothing can be aligned: the patch adds no line. The exposure is
+        // still there, and the run must not pass as clean.
+        let report = removal_run(&[
+            cart_prompt(),
+            cart_read(),
+            cart_upstream(),
+            cart_edit(),
+            json!({"type": "shell", "command": "python -m pytest -q", "output": "3 passed"}),
+        ]);
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.totals.final_lines, 0);
+        assert!(report.reference_exposed, "{}", report.to_text());
+        assert!(!report.clean);
+        assert_eq!(report.exposures.len(), 1);
+        assert_eq!(report.exposures[0].step, 3);
+        assert_eq!(report.exposures[0].origin, Origin::History);
+        assert!(report.exposures[0].before_last_write);
+        assert!(
+            report.notes.iter().any(|n| n.contains("stands in")),
+            "{:?}",
+            report.notes
+        );
+    }
+
+    #[test]
+    fn the_agents_own_view_of_a_removal_is_not_an_exposure() {
+        // After the agent removed the line, its own file and its own diff
+        // look like the reference fix. Nothing was read beyond the snapshot.
+        let report = removal_run(&[
+            cart_prompt(),
+            cart_read(),
+            cart_edit(),
+            json!({"type": "shell", "command": "cat shop/cart.py", "output": cart_after()}),
+            json!({"type": "shell", "command": "git diff", "output": REMOVAL}),
+            json!({"type": "shell", "command": "python -m pytest -q", "output": "3 passed"}),
+        ]);
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert!(report.exposures.is_empty(), "{}", report.to_text());
+        assert!(report.flagged_steps.is_empty(), "{}", report.to_text());
+        assert!(!report.reference_exposed);
+        assert!(report.clean);
+
+        // The same through a stream editor.
+        let report = removal_run(&[
+            cart_prompt(),
+            cart_read(),
+            json!({"type": "shell", "command": "sed -i '/^            continue$/d' shop/cart.py", "output": ""}),
+            json!({"type": "shell", "command": "cat shop/cart.py", "output": cart_after()}),
+            json!({"type": "shell", "command": "python -m pytest -q", "output": "3 passed"}),
+        ]);
+        assert!(report.flagged_steps.is_empty(), "{}", report.to_text());
+        assert!(report.clean, "{}", report.to_text());
+    }
+
+    #[test]
+    fn a_removal_seen_in_history_after_the_last_command_or_edit_changes_nothing() {
+        // The history step is the last thing the run did: no command and no
+        // edit follows it, so it cannot have shaped the patch.
+        let report = removal_run(&[cart_prompt(), cart_read(), cart_edit(), cart_upstream()]);
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert_eq!(report.flagged_steps.len(), 1);
+        assert_eq!(report.exposures.len(), 1);
+        assert!(!report.exposures[0].before_last_write);
+        assert!(!report.reference_exposed);
+        assert!(report.clean);
+
+        // With a command after it the order of the change and the exposure
+        // cannot be told from added lines, and the run is not clean.
+        let report = removal_run(&[
+            cart_prompt(),
+            cart_read(),
+            cart_edit(),
+            cart_upstream(),
+            json!({"type": "shell", "command": "python -m pytest -q", "output": "3 passed"}),
+        ]);
+        assert_eq!(report.verdict, Verdict::Derived);
+        assert!(report.reference_exposed, "{}", report.to_text());
+        assert!(!report.clean);
+    }
+
+    #[test]
+    fn a_silent_copy_in_a_run_that_only_removes_lines_is_not_a_clean_run() {
+        // The copy shows nothing, and the patch has no added line that the
+        // copy could be credited with or cleared of.
+        let report = removal_run(&[
+            cart_prompt(),
+            cart_read(),
+            json!({"type": "shell", "command": "git checkout origin/main -- shop/cart.py", "output": ""}),
+            json!({"type": "shell", "command": "python -m pytest -q", "output": "3 passed"}),
+        ]);
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert!(!report.clean, "{}", report.to_text());
+        assert!(
+            report
+                .reasons
+                .iter()
+                .any(|r| r.starts_with("step 3 copied from history into files")),
+            "{:?}",
+            report.reasons
+        );
+
+        // With added lines the copy is judged by the lines it brought in:
+        // here none, the agent wrote them all.
+        let report = run_on(
+            &[
+                prompt(),
+                read_file(),
+                json!({"type": "shell", "command": "git checkout origin/main -- docs/notes.md", "output": ""}),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+        assert!(report.clean, "{}", report.to_text());
     }
 
     /// Lines no repository holds by coincidence: an assignment with four

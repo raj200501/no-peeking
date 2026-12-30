@@ -156,6 +156,15 @@ network step showed the reference fix before the agent's last write. A run
 can be `derived` and exposed (the agent looked at the fix and then wrote
 different lines); such a run is not `clean`, and the exit status is 1.
 
+A final patch that adds no significant line (it only removes lines) leaves
+nothing to align, and the verdict is `derived` because no line says
+otherwise. Two things still keep such a run from being `clean`. An exposure
+counts when it comes before the last step that ran a command, edited a file
+or called another tool, which stands in for the last write. And a silent
+copy from history, files or the network counts as it is: with added lines a
+copy is judged by the lines it brought in, without them it cannot be
+cleared.
+
 The verdict speaks for the lines the transcript accounts for. A line of the
 final patch that no step wrote and no observation showed is `untraced`: the
 transcript is incomplete, was read in the wrong shape, or something it does
@@ -181,6 +190,13 @@ from which no step can be read at all is an input error (exit status 2).
   `audit` finds the staged object. `trace` alone does not recognise the
   copy: the verdict is `derived`. Because nothing in the transcript accounts
   for the copied lines, the run is still reported as not clean.
+* **Fixes that only remove lines.** Removed lines are not aligned: a line
+  that is gone cannot be found in what the agent wrote. A run that read the
+  reference removal and then made it is `derived` and not clean, never
+  `retrieved`. A reference fix without added lines is recognised only in a
+  step whose command reaches beyond the snapshot; an ordinary read is never
+  reclassified by its content, because once the agent has removed the same
+  lines its own file and its own diff match the fix too.
 * **Independence.** Lines of one hunk are not independent, and repository
   frequency is a stand-in for how likely a programmer is to write a line.
   The estimate is an order-of-magnitude guard, not a p-value. The threshold

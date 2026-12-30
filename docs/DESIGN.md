@@ -365,6 +365,21 @@ The procedure and its formulas are in METHOD.md. The decisions behind it:
   verdict covers only what the transcript accounts for, and a transcript
   read in the wrong shape would otherwise pass every run as `derived`. A
   transcript with no readable step at all is rejected (exit status 2).
+* **A patch that only removes lines is never called retrieved, and is not
+  clean when the fix was within reach.** There is no added line to align,
+  so the verdict stays `derived`. Before this was handled, such a run
+  passed as clean even after `git show origin/main:FILE` or `git checkout
+  origin/main -- FILE`, because the exposure was dated against the last
+  written line and there was none. Now the last step that ran a command or
+  edited a file stands in for the last write, and a silent copy from beyond
+  the snapshot counts by itself (popping a stash the agent made itself is
+  not such a copy). The cost is a derived run that is reported as not clean
+  when it read the fix after its change and ran one more command; the
+  reasons name the step.
+  The other half of the change: when the reference fix adds no lines, an
+  ordinary read is not reclassified by its content. The agent's own file
+  and diff look like the fix once it has removed the same lines, and they
+  were listed as steps that read beyond the snapshot.
 
 ### Hazards that were found and fixed while building the transcript corpus
 
