@@ -2148,6 +2148,43 @@ function render(rows, options = {}) {
     }
 
     #[test]
+    fn a_tool_the_provider_ran_inside_the_message_is_answered_there() {
+        // A fetch the provider runs has its result in the same message, and
+        // what follows in that message was written after it.
+        let after = FILE_BEFORE
+            .replace(OLD_RULE, NEW_RULE)
+            .replace("        raise ValueError('bad day')", NEW_MESSAGE);
+        let records = [
+            json!({"role": "user", "content": [{"type": "text",
+                "text": "parse_date('1900-02-29') is accepted but 1900 was not a leap year."}]}),
+            json!({"role": "assistant", "content": [
+                {"type": "server_tool_use", "id": "s1", "name": "web_fetch",
+                    "input": {"url": "https://example.com/tinydate/raw/main/tinydate/parse.py"}},
+                {"type": "web_fetch_tool_result", "tool_use_id": "s1", "content": {
+                    "type": "web_fetch_result",
+                    "url": "https://example.com/tinydate/raw/main/tinydate/parse.py",
+                    "content": {"type": "document", "title": "parse.py",
+                        "source": {"type": "text", "media_type": "text/plain", "data": after}}}},
+                {"type": "text", "text": "Upstream has the century rule."},
+                {"type": "tool_use", "id": "t1", "name": "str_replace_editor", "input": {
+                    "command": "str_replace", "path": "tinydate/parse.py", "old_str": OLD_RULE, "new_str": NEW_RULE}},
+                {"type": "tool_use", "id": "t2", "name": "str_replace_editor", "input": {
+                    "command": "str_replace", "path": "tinydate/parse.py",
+                    "old_str": "        raise ValueError('bad day')", "new_str": NEW_MESSAGE}},
+            ]}),
+            json!({"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "ok"},
+                {"type": "tool_result", "tool_use_id": "t2", "content": "ok"},
+            ]}),
+        ];
+        let report = run_on(&records, REFERENCE);
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert_eq!(report.totals.leak_lines, 5);
+        assert!(report.lines.iter().all(|l| l.origin == Origin::Network));
+        assert!(report.reference_exposed);
+    }
+
+    #[test]
     fn a_result_seen_in_an_earlier_message_still_comes_first() {
         // The same calls in two messages: the read, then the edits.
         let mut records = parallel_calls(false);

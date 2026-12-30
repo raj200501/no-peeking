@@ -448,7 +448,12 @@ message with role `tool` (or `function`) is the result of the call named by
 Messages with `role` whose `content` is an array of typed blocks. `tool_use`
 blocks (`id`, `name`, `input`) are calls, `tool_result` blocks
 (`tool_use_id`, `content`) are their results, `text` and `thinking` blocks
-are messages of the assistant or prompts of the user.
+are messages of the assistant or prompts of the user. Any block whose type
+ends in `tool_use` is a call and any block whose type ends in `tool_result`
+is a result, which covers the tools a provider runs itself
+(`server_tool_use` with `web_fetch_tool_result`, `mcp_tool_use` with
+`mcp_tool_result`, and so on). Such a result sits in the assistant's own
+message, and the blocks after it count as written after it.
 
 ```json
 {"role": "assistant", "content": [{"type": "text", "text": "Reading the parser."}, {"type": "tool_use", "id": "t1", "name": "bash", "input": {"command": "cat tinydate/parse.py"}}]}

@@ -410,6 +410,12 @@ does not have, each with a failing test first:
   split over two messages are still `retrieved`.
 * A patch that only removes lines passed as clean whatever the run had read
   (see "`clean` is stricter than `derived`" above).
+* In a content-block transcript the result of a tool the provider runs
+  itself (`web_fetch_tool_result`, `mcp_tool_result`, ...) was not read, so
+  a fix fetched that way left every line `agent`. Any block whose type ends
+  in `tool_result` is now a result. Because it sits inside the assistant's
+  message, the blocks after it are later steps: the ordering rule above
+  goes by when a result arrived, not by which message a call belongs to.
 
 ## seal
 

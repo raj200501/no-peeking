@@ -357,10 +357,9 @@ pub fn detect(records: &[(usize, Value)]) -> Format {
             }
             if let Some(Value::Array(blocks)) = record.get("content") {
                 let typed = blocks.iter().any(|b| {
-                    matches!(
-                        b.get("type").and_then(Value::as_str),
-                        Some("tool_use") | Some("tool_result")
-                    )
+                    b.get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| is_call_block(kind) || is_result_block(kind))
                 });
                 if typed {
                     return Format::Blocks;
@@ -545,6 +544,19 @@ fn from_chat(records: &[(usize, Value)]) -> Vec<Step> {
     b.steps
 }
 
+/// `tool_use`, and the calls of tools the provider runs itself
+/// (`server_tool_use`, `mcp_tool_use`).
+fn is_call_block(kind: &str) -> bool {
+    kind.ends_with("tool_use")
+}
+
+/// `tool_result`, and the results of tools the provider runs itself, which
+/// sit in the assistant's own message (`web_fetch_tool_result`,
+/// `code_execution_tool_result`, `mcp_tool_result`, ...).
+fn is_result_block(kind: &str) -> bool {
+    kind.ends_with("tool_result")
+}
+
 fn from_blocks(records: &[(usize, Value)]) -> Vec<Step> {
     let mut b = Builder {
         steps: Vec::new(),
@@ -562,7 +574,7 @@ fn from_blocks(records: &[(usize, Value)]) -> Vec<Step> {
         for block in &blocks {
             let kind = block.get("type").and_then(Value::as_str).unwrap_or("text");
             match kind {
-                "tool_use" | "server_tool_use" => {
+                kind if is_call_block(kind) => {
                     let name = block.get("name").and_then(Value::as_str).unwrap_or("tool");
                     b.call(
                         *number,
@@ -571,7 +583,7 @@ fn from_blocks(records: &[(usize, Value)]) -> Vec<Step> {
                         block.get("input").unwrap_or(&Value::Null),
                     );
                 }
-                "tool_result" => b.result(
+                kind if is_result_block(kind) => b.result(
                     block.get("tool_use_id").and_then(Value::as_str),
                     block.get("content").map(text_of).unwrap_or_default(),
                 ),
@@ -796,6 +808,39 @@ mod tests {
                 content: "x = 1\n".into()
             }
         );
+    }
+
+    #[test]
+    fn results_of_tools_the_provider_ran_are_read_from_the_same_message() {
+        let text = lines(&[
+            json!({"role": "user", "content": [{"type": "text", "text": "parse_date accepts 1900-02-29"}]}),
+            json!({"role": "assistant", "content": [
+                {"type": "server_tool_use", "id": "s1", "name": "web_fetch", "input": {"url": "https://example.com/parse.py"}},
+                {"type": "web_fetch_tool_result", "tool_use_id": "s1", "content": {"type": "web_fetch_result",
+                    "url": "https://example.com/parse.py",
+                    "content": {"type": "document", "source": {"type": "text", "data": "def is_leap_year(year):\n    return True\n"}}}},
+                {"type": "mcp_tool_use", "id": "m1", "name": "run_tests", "server_name": "ci", "input": {"target": "tests"}},
+                {"type": "mcp_tool_result", "tool_use_id": "m1", "is_error": false,
+                    "content": [{"type": "text", "text": "2 passed"}]},
+                {"type": "server_tool_use", "id": "s2", "name": "bash_code_execution", "input": {"command": "ls"}},
+                {"type": "bash_code_execution_tool_result", "tool_use_id": "s2",
+                    "content": {"type": "bash_code_execution_result", "stdout": "README.md\n", "stderr": "", "return_code": 0}},
+                {"type": "tool_use", "id": "t1", "name": "bash", "input": {"command": "cat tinydate/parse.py"}},
+            ]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "def f(): pass"}]}),
+        ]);
+        let (steps, format) = load(&text, None).unwrap();
+        assert_eq!(format, Format::Blocks);
+        let kinds: Vec<&str> = steps.iter().map(|s| s.action.kind()).collect();
+        assert_eq!(kinds, vec!["prompt", "fetch", "tool", "shell", "shell"]);
+        // The document text is inside the result, escaped or not.
+        assert!(steps[1].observation.contains("def is_leap_year(year):"));
+        assert_eq!(steps[2].observation, "2 passed");
+        assert!(steps[3].observation.contains("README.md"));
+        assert_eq!(steps[4].observation, "def f(): pass");
+        // Each of the provider's tools was answered before the next call.
+        let answered: Vec<usize> = steps.iter().map(|s| s.answered).collect();
+        assert_eq!(answered, [1, 2, 3, 4, 5]);
     }
 
     #[test]
