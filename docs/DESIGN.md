@@ -295,8 +295,11 @@ whoever defined it.
 ### Classification
 
 `src/shell.rs` parses a command line into the programs it runs; it never
-fails and expands nothing. `src/trace/classify.rs` then judges each program
-with its arguments. Decisions:
+fails and expands nothing. Substitutions and subshells are followed 64
+levels deep; text nested deeper stays a word of the enclosing command (a
+command with thousands of nested `$(` used to exhaust the stack; a property
+test found it). `src/trace/classify.rs` then judges each program with its
+arguments. Decisions:
 
 * **Parse, then judge.** `echo "git log --all"` runs `echo`. `bash -c 'git
   log --all | head'` runs `git log`. A regular expression over the raw text

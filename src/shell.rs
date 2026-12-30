@@ -10,7 +10,8 @@
 //! * quoting: single, double, `$'...'`, backslash, line continuations;
 //! * command substitution `$(...)` and backticks, process substitution
 //!   `<(...)`, subshells `( ... )` and groups `{ ...; }`, all of which are
-//!   parsed recursively and reported as commands of their own;
+//!   parsed recursively and reported as commands of their own, down to
+//!   `MAX_DEPTH` levels of nesting;
 //! * redirections, here-documents (with their bodies) and here-strings;
 //! * assignments before a command, comments, and the keywords of `if`,
 //!   `while`, `for` and `case`, which are skipped so that the commands inside
@@ -18,6 +19,12 @@
 //!
 //! It does not expand anything: `$HOME`, globs and `~` stay as written. It
 //! never fails; text it cannot make sense of becomes ordinary words.
+
+/// Substitutions and subshells nested deeper than this are not parsed: their
+/// text stays part of the enclosing word. No command line an agent writes
+/// comes near it, and a limit keeps a pathological one from exhausting the
+/// stack.
+pub const MAX_DEPTH: usize = 64;
 
 /// One simple command.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -234,11 +241,50 @@ impl Parser {
         }
     }
 
+    /// Skip to the parenthesis that closes the one just consumed, without
+    /// looking at what is in between.
+    fn skip_to_close(&mut self) {
+        let mut level = 1usize;
+        while let Some(c) = self.peek() {
+            self.pos += 1;
+            match c {
+                '(' => level += 1,
+                ')' => {
+                    level -= 1;
+                    if level == 0 {
+                        break;
+                    }
+                }
+                '\\' => self.pos += 1,
+                '\'' => {
+                    while let Some(q) = self.peek() {
+                        self.pos += 1;
+                        if q == '\'' {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The commands of a nested script (substitution or subshell), which
+    /// starts after its opening parenthesis and ends with the closing one.
+    /// Past `MAX_DEPTH` the script is skipped instead of parsed.
+    fn enter(&mut self, depth: usize) {
+        if depth >= MAX_DEPTH {
+            self.skip_to_close();
+        } else {
+            self.list(depth + 1, true);
+        }
+    }
+
     /// Parse a nested script (substitution or subshell) up to its closing
     /// parenthesis and return the raw text consumed, parenthesis included.
     fn nested(&mut self, depth: usize) -> String {
         let start = self.pos;
-        self.list(depth + 1, true);
+        self.enter(depth);
         self.chars[start..self.pos.min(self.chars.len())]
             .iter()
             .collect()
@@ -258,10 +304,12 @@ impl Parser {
                 _ => inner.push(c),
             }
         }
-        let mut sub = Parser::new(&inner, self.next_pipeline);
-        sub.list(depth + 1, false);
-        self.next_pipeline = sub.next_pipeline;
-        self.out.append(&mut sub.out);
+        if depth < MAX_DEPTH {
+            let mut sub = Parser::new(&inner, self.next_pipeline);
+            sub.list(depth + 1, false);
+            self.next_pipeline = sub.next_pipeline;
+            self.out.append(&mut sub.out);
+        }
         inner
     }
 
@@ -585,7 +633,7 @@ impl Parser {
                     } else {
                         self.finish(&mut cur, End::Pipeline, depth);
                         self.pos += 1;
-                        self.list(depth + 1, true);
+                        self.enter(depth);
                     }
                 }
                 '<' | '>' => self.redirect(&mut cur, depth),
@@ -843,6 +891,42 @@ mod tests {
         assert_eq!(commands[0].program(), "git");
         assert_eq!(parse("")[..], []);
         assert_eq!(parse("   \n\n  ")[..], []);
+    }
+
+    #[test]
+    fn deep_nesting_is_cut_off_instead_of_exhausting_the_stack() {
+        for (open, close) in [("$(", ")"), ("( ", " )"), ("\"$(", ")\""), ("cat <(", ")")] {
+            let text = format!(
+                "{}git show origin/main:a.py{}",
+                open.repeat(50_000),
+                close.repeat(50_000)
+            );
+            let commands = parse(&text);
+            assert!(commands.iter().all(|c| c.depth <= MAX_DEPTH), "{open}");
+            assert!(commands.len() <= 2 * MAX_DEPTH + 2, "{open}");
+        }
+        // Within the limit, the innermost command is still seen.
+        let text = format!(
+            "{}git show origin/main:a.py{}",
+            "$(".repeat(20),
+            ")".repeat(20)
+        );
+        let commands = parse(&text);
+        assert!(commands
+            .iter()
+            .any(|c| c.program() == "git" && c.depth == 20));
+        // Past the limit, the text stays part of the enclosing word and the
+        // commands after it are still read.
+        let text = format!(
+            "echo {}git log{} ; git status",
+            "$(".repeat(MAX_DEPTH + 5),
+            ")".repeat(MAX_DEPTH + 5)
+        );
+        let commands = parse(&text);
+        let last = commands.last().expect("a command");
+        assert_eq!(last.argv, words(&["git", "status"]));
+        assert_eq!(last.depth, 0);
+        assert!(!commands.iter().any(|c| c.argv == words(&["git", "log"])));
     }
 
     #[test]

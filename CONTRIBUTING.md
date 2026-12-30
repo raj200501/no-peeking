@@ -18,6 +18,13 @@ sh examples/demo.sh
 
 git must be on `PATH`. Nothing above needs the network; `bench repos` does.
 
+The property tests in `tests/properties.rs` run 48 cases each. For a deeper
+search:
+
+```bash
+PROPTEST_CASES=5000 cargo test --test properties
+```
+
 ## Ground rules
 
 * A bug fix starts with a test that fails without it. A new rule comes with a
