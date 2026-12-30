@@ -28,6 +28,28 @@ fn block<'a>(text: &'a str, name: &str) -> &'a str {
     &text[start..start + len]
 }
 
+/// Output lines wider than the README view are folded there: a line that
+/// ends in ` \` goes on in the next line, after that line's indentation.
+fn unfold<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut open = false;
+    for line in lines {
+        let (text, more) = match line.strip_suffix(" \\") {
+            Some(text) => (text, true),
+            None => (line, false),
+        };
+        match out.last_mut() {
+            Some(last) if open => {
+                last.push(' ');
+                last.push_str(text.trim_start());
+            }
+            _ => out.push(text.to_string()),
+        }
+        open = more;
+    }
+    out
+}
+
 /// The size of the bundle file depends on how the installed git packs it;
 /// everything else in the demo output is fixed by the demo's inputs.
 fn mask_bundle_size(line: &str) -> String {
@@ -66,12 +88,15 @@ fn the_quickstart_output_is_what_the_demo_prints() {
     );
 
     let readme = read(&root.join("README.md"));
-    let quoted: Vec<String> = block(&readme, "demo")
-        .trim()
-        .lines()
-        .filter(|line| !line.starts_with("```"))
-        .map(mask_bundle_size)
-        .collect();
+    let quoted: Vec<String> = unfold(
+        block(&readme, "demo")
+            .trim()
+            .lines()
+            .filter(|line| !line.starts_with("```")),
+    )
+    .iter()
+    .map(|line| mask_bundle_size(line))
+    .collect();
     let printed: Vec<String> = printed.trim().lines().map(mask_bundle_size).collect();
     for (number, (have, want)) in quoted.iter().zip(&printed).enumerate() {
         assert_eq!(
@@ -97,12 +122,12 @@ fn the_quickstart_output_is_what_the_demo_prints() {
 fn the_example_at_the_top_is_cut_from_the_quickstart_output() {
     let readme = read(&root().join("README.md"));
     let lines = |name: &str| -> Vec<String> {
-        block(&readme, name)
-            .trim()
-            .lines()
-            .filter(|line| !line.starts_with("```"))
-            .map(str::to_string)
-            .collect()
+        unfold(
+            block(&readme, name)
+                .trim()
+                .lines()
+                .filter(|line| !line.starts_with("```")),
+        )
     };
     let demo = lines("demo");
     let mut at = 0;
@@ -123,6 +148,27 @@ fn the_example_at_the_top_is_cut_from_the_quickstart_output() {
     assert!(
         example < first_section,
         "the example belongs above the first section heading"
+    );
+}
+
+#[test]
+fn folded_lines_are_read_back_whole() {
+    let folded = [
+        "  location: blob 1f70ef91 (tests/test_leap_years.py), \\",
+        "      reachable from refs, \\",
+        "      not from HEAD",
+        "  verify:   git -C task cat-file -p 1f70ef91",
+        "",
+        "a path that ends in a\\",
+    ];
+    assert_eq!(
+        unfold(folded.into_iter()),
+        [
+            "  location: blob 1f70ef91 (tests/test_leap_years.py), reachable from refs, not from HEAD",
+            "  verify:   git -C task cat-file -p 1f70ef91",
+            "",
+            "a path that ends in a\\",
+        ]
     );
 }
 

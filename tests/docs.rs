@@ -278,6 +278,25 @@ fn tables_have_whole_rows() {
     assert!(tables > 0, "no table was found to check");
 }
 
+/// The README view on GitHub shows about 88 columns of a code block; the
+/// rest of a longer line is cut off behind a scroll bar.
+#[test]
+fn code_blocks_of_the_readme_fit_the_page() {
+    let mut problems = Vec::new();
+    let mut inside = false;
+    for (i, line) in read("README.md").lines().enumerate() {
+        if line.trim_start().starts_with("```") {
+            inside = !inside;
+            continue;
+        }
+        let width = line.chars().count();
+        if inside && width > 88 {
+            problems.push(format!("README.md:{}: {width} columns", i + 1));
+        }
+    }
+    assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+}
+
 #[test]
 fn the_checks_see_what_they_are_meant_to_see() {
     assert_eq!(

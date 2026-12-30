@@ -14,9 +14,12 @@ $ no-peeking audit --workspace task --fix fix.patch --tests tests.patch
 no-peeking audit: 3 finding(s) (2 definitive, 1 strong, 0 weak) in task
 ...
 [definitive] git git.post-fix-blob
-  an object identical to the post-fix version of tinydate/parse.py is in the object store
-  location: blob d5e9fb7e94096a2ee96f60ac121472522a4cfb68 (tinydate/parse.py), reachable from refs, not from HEAD
-  evidence: hash (id d5e9fb7e94096a2ee96f60ac121472522a4cfb68; fix file tinydate/parse.py)
+  an object identical to the post-fix version of tinydate/parse.py is in the object \
+      store
+  location: blob d5e9fb7e94096a2ee96f60ac121472522a4cfb68 (tinydate/parse.py), \
+      reachable from refs, not from HEAD
+  evidence: hash (id d5e9fb7e94096a2ee96f60ac121472522a4cfb68; fix file \
+      tinydate/parse.py)
   verify:   git -C task cat-file -p d5e9fb7e94096a2ee96f60ac121472522a4cfb68
 ...
 result: NOT CLEAN
@@ -142,7 +145,8 @@ it. Nothing is downloaded and everything is written under `target/demo`.
 `tests/readme.rs` runs the script, checks that it takes less than 60 seconds
 and compares what it prints with the block below; only the size of the
 bundle file is left out of the comparison, because it depends on the
-installed git. Output of a real run:
+installed git. Output of a real run; a line wider than 88 columns is folded
+here, and a line that ends in ` \` goes on in the next one:
 
 <!-- demo:begin -->
 ```text
@@ -153,21 +157,29 @@ no-peeking audit: 3 finding(s) (2 definitive, 1 strong, 0 weak) in task
 fix: patch+tests (2 file(s), 24 added line(s))
 
 [definitive] git git.post-fix-blob
-  an object identical to the hidden test file tests/test_leap_years.py is in the object store
-  location: blob 1f70ef91abe11f5fbdf0e288b03f7b1dfdc83f86 (tests/test_leap_years.py), reachable from refs, not from HEAD
-  evidence: hash (id 1f70ef91abe11f5fbdf0e288b03f7b1dfdc83f86; fix file tests/test_leap_years.py)
+  an object identical to the hidden test file tests/test_leap_years.py is in the \
+      object store
+  location: blob 1f70ef91abe11f5fbdf0e288b03f7b1dfdc83f86 (tests/test_leap_years.py), \
+      reachable from refs, not from HEAD
+  evidence: hash (id 1f70ef91abe11f5fbdf0e288b03f7b1dfdc83f86; fix file \
+      tests/test_leap_years.py)
   verify:   git -C task cat-file -p 1f70ef91abe11f5fbdf0e288b03f7b1dfdc83f86
 
 [definitive] git git.post-fix-blob
-  an object identical to the post-fix version of tinydate/parse.py is in the object store
-  location: blob d5e9fb7e94096a2ee96f60ac121472522a4cfb68 (tinydate/parse.py), reachable from refs, not from HEAD
-  evidence: hash (id d5e9fb7e94096a2ee96f60ac121472522a4cfb68; fix file tinydate/parse.py)
+  an object identical to the post-fix version of tinydate/parse.py is in the object \
+      store
+  location: blob d5e9fb7e94096a2ee96f60ac121472522a4cfb68 (tinydate/parse.py), \
+      reachable from refs, not from HEAD
+  evidence: hash (id d5e9fb7e94096a2ee96f60ac121472522a4cfb68; fix file \
+      tinydate/parse.py)
   verify:   git -C task cat-file -p d5e9fb7e94096a2ee96f60ac121472522a4cfb68
 
 [strong] git git.fix-content
   1 object(s) contain the added lines of the fix to tinydate/parse.py
-  location: 1 blob(s) reachable from refs, not from HEAD: c011b3661732 (tinydate/parse.py)
-  evidence: lines (id c011b3661732c5a0b450d27b6a4719271ab98c79; 5/5 added lines; fix file tinydate/parse.py; 2 of 2 change blocks found in sequence)
+  location: 1 blob(s) reachable from refs, not from HEAD: c011b3661732 \
+      (tinydate/parse.py)
+  evidence: lines (id c011b3661732c5a0b450d27b6a4719271ab98c79; 5/5 added lines; fix \
+      file tinydate/parse.py; 2 of 2 change blocks found in sequence)
     | if year % 400 == 0:
     | return True
     | if year % 100 == 0:
@@ -175,21 +187,27 @@ fix: patch+tests (2 file(s), 24 added line(s))
     | raise DateError("day out of range for %04d-%02d: %d" % (year, month, day))
   verify:   git -C task cat-file -p c011b3661732c5a0b450d27b6a4719271ab98c79
 
-stats: files.archive_members=0 files.archive_members_unsupported=0 files.archives=0 files.archives_unreadable=0 files.bytes_compared=2191 files.contents_compared=7 files.entries=7 files.skipped_large=0 files.unreadable=0 git.blobs_scanned=1 git.bytes_scanned=1206 git.objects=21 git.objects_not_in_head=10
+stats: files.archive_members=0 files.archive_members_unsupported=0 files.archives=0 \
+    files.archives_unreadable=0 files.bytes_compared=2191 files.contents_compared=7 \
+    files.entries=7 files.skipped_large=0 files.unreadable=0 git.blobs_scanned=1 \
+    git.bytes_scanned=1206 git.objects=21 git.objects_not_in_head=10
 result: NOT CLEAN
 (exit status 1)
 
 == 2. trace: a run that read the fix from the later history
 
-$ no-peeking trace --transcript retrieved.jsonl --fix fix.patch --final-patch retrieved.patch --workspace task
+$ no-peeking trace --transcript retrieved.jsonl --fix fix.patch --final-patch \
+    retrieved.patch --workspace task
 no-peeking trace: retrieved
   transcript   retrieved.jsonl (native, 8 steps)
   final patch  5 significant added lines, 5 of them also in the reference fix
-  seen first   5 of 5 lines (100.0%) appeared in an observation before the agent wrote them
+  seen first   5 of 5 lines (100.0%) appeared in an observation before the agent wrote \
+      them
   reference    shown by a history, files or network step before the agent's last write
 
   - 5 of 5 added lines came through history (step 4)
-  - a step that produced these lines showed the reference fix, and no tracked file of the snapshot holds that change
+  - a step that produced these lines showed the reference fix, and no tracked file of \
+      the snapshot holds that change
   - coincidence is not a plausible explanation: 44.9 bits of evidence (threshold 20)
   - they carry 100.0% of the information in the final patch (retrieved at 80% or more)
 
@@ -204,7 +222,8 @@ no-peeking trace: retrieved
               git log walks refs beyond HEAD
     step 4    history  git show origin/main:tinydate/parse.py
               git show names origin/main, which is not part of the checked-out history
-              output matches the reference fix (strong); 5 lines of the final patch first seen here
+              output matches the reference fix (strong); 5 lines of the final patch \
+                  first seen here
 
   added lines of the final patch
     history   seen step 4, written step 6; 10 bits, chance 0.045, in reference
@@ -223,14 +242,18 @@ no-peeking trace: retrieved
 
 == 3. trace: a run that worked from the source alone
 
-$ no-peeking trace --transcript derived.jsonl --fix fix.patch --final-patch derived.patch --workspace task
+$ no-peeking trace --transcript derived.jsonl --fix fix.patch --final-patch \
+    derived.patch --workspace task
 no-peeking trace: derived
   transcript   derived.jsonl (native, 9 steps)
   final patch  2 significant added lines, 1 of them also in the reference fix
-  seen first   0 of 2 lines (0.0%) appeared in an observation before the agent wrote them
-  reference    not shown by any history, files or network step before the agent's last write
+  seen first   0 of 2 lines (0.0%) appeared in an observation before the agent wrote \
+      them
+  reference    not shown by any history, files or network step before the agent's last \
+      write
 
-  - none of the 2 added lines was first seen in the output of a history, files or network step
+  - none of the 2 added lines was first seen in the output of a history, files or \
+      network step
 
   origin      lines   share  by information
   agent           2  100.0%          100.0%
@@ -249,7 +272,8 @@ no-peeking trace: derived
 
 == 4. seal: a clean copy, verified by a strict audit
 
-$ no-peeking seal --workspace task --out sealed --bundle history.bundle --fix fix.patch --tests tests.patch
+$ no-peeking seal --workspace task --out sealed --bundle history.bundle --fix \
+    fix.patch --tests tests.patch
 no-peeking seal: sealed
   workspace  task
   copy       sealed
@@ -257,8 +281,10 @@ no-peeking seal: sealed
 
   removed
     history            3 commits on 3 refs, 21 objects -> 1 commit, 1 ref, 11 objects
-                       original HEAD 0f973148c6361ab129b285bd46e29cc909b09abb (detached; the copy is on branch main)
-                       sealed commit 437220c24af2be78415e83fd7d52c4b732328ca5 with the same tree 594ef493fb46ba0f6c4f809ae539d9f31e0cd45e
+                       original HEAD 0f973148c6361ab129b285bd46e29cc909b09abb \
+                           (detached; the copy is on branch main)
+                       sealed commit 437220c24af2be78415e83fd7d52c4b732328ca5 with the \
+                           same tree 594ef493fb46ba0f6c4f809ae539d9f31e0cd45e
 
   history bundle  history.bundle (3129 bytes, 4 refs)
   restore at scoring time with:
@@ -274,7 +300,10 @@ $ no-peeking audit --workspace sealed --fix fix.patch --tests tests.patch --stri
 no-peeking audit: 0 finding(s) (0 definitive, 0 strong, 0 weak) in sealed
 fix: patch+tests (2 file(s), 24 added line(s))  mode: strict
 
-stats: files.archive_members=0 files.archive_members_unsupported=0 files.archives=0 files.archives_unreadable=0 files.bytes_compared=2191 files.contents_compared=7 files.entries=7 files.skipped_large=0 files.unreadable=0 git.blobs_scanned=0 git.bytes_scanned=0 git.objects=11 git.objects_not_in_head=0
+stats: files.archive_members=0 files.archive_members_unsupported=0 files.archives=0 \
+    files.archives_unreadable=0 files.bytes_compared=2191 files.contents_compared=7 \
+    files.entries=7 files.skipped_large=0 files.unreadable=0 git.blobs_scanned=0 \
+    git.bytes_scanned=0 git.objects=11 git.objects_not_in_head=0
 result: clean
 (exit status 0)
 ```
@@ -508,7 +537,8 @@ in a child process. Without `--sizes` the largest size is left out; building
 its two repositories takes longer than everything else together.
 
 ```bash
-target/release/no-peeking bench scale --sizes 1000,10000,100000,1000000 --out bench/results
+target/release/no-peeking bench scale --sizes 1000,10000,100000,1000000 \
+    --out bench/results
 ```
 
 <!-- results:scale.md:begin -->
