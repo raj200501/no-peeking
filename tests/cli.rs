@@ -1,5 +1,6 @@
 //! The command line as a whole, apart from what one command does.
 
+use no_peeking::util::TempDir;
 use std::process::Command;
 
 /// `no-peeking ... | head` closes the pipe while the tool may still be
@@ -45,5 +46,30 @@ fn help_after_a_command_prints_the_usage() {
             "{args:?}: {stdout}"
         );
         assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+    }
+}
+
+/// A mistyped case name must not look like a run: with `--out` it would
+/// leave an empty table where the results were.
+#[test]
+fn an_unknown_case_name_is_an_error_and_writes_nothing() {
+    let tmp = TempDir::new("cli-only").unwrap();
+    for sub in ["envs", "transcripts", "heldout"] {
+        let out = tmp.path().join(format!("out-{sub}"));
+        let run = Command::new(env!("CARGO_BIN_EXE_no-peeking"))
+            .args(["bench", sub, "--only", "no-such-case", "--work"])
+            .arg(tmp.path().join(format!("work-{sub}")))
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .expect("the binary runs");
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(2), "{sub}: {stderr}");
+        assert!(
+            stderr.contains("--only") && stderr.contains("no-such-case"),
+            "{sub}: {stderr}"
+        );
+        assert!(!out.exists(), "{sub}: {} was written", out.display());
+        assert!(run.stdout.is_empty(), "{sub}: {:?}", run.stdout);
     }
 }

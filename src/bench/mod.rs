@@ -133,6 +133,17 @@ pub fn machine_line() -> String {
     format!("Measured {date} (UTC) on {}.\n", parts.join(", "))
 }
 
+/// `--only NAME` that matches no case is a mistyped name, not a run:
+/// nothing is printed and nothing is written.
+fn some_case(args: &Args, sub: &str, empty: bool) -> Result<(), String> {
+    match args.one("only")? {
+        Some(name) if empty => Err(format!(
+            "--only {name}: bench {sub} has no case of that name"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Print a table and, with `--out`, write it and the raw results.
 fn emit<T: serde::Serialize>(
     args: &Args,
@@ -183,12 +194,14 @@ pub fn cli(rest: &[String]) -> Result<u8, String> {
         "envs" => {
             let (work, _guard) = work_dir(&args)?;
             let results = run_envs(&work, args.one("only")?)?;
+            some_case(&args, sub, results.is_empty())?;
             emit(&args, "envs", &envs_table(&results), &results)?;
             Ok(if results.iter().all(|r| r.pass) { 0 } else { 1 })
         }
         "transcripts" | "heldout" => {
             let (work, _guard) = work_dir(&args)?;
             let results = transcripts::run(&work, args.one("only")?, sub == "heldout")?;
+            some_case(&args, sub, results.is_empty())?;
             emit(&args, sub, &transcripts::table(&results), &results)?;
             // A verdict that differs from the family is a result to report,
             // not a failure of the run.
@@ -228,6 +241,7 @@ pub fn cli(rest: &[String]) -> Result<u8, String> {
                 .map(PathBuf::from)
                 .unwrap_or_else(repos::default_manifest);
             let results = repos::run(&manifest, &work, args.one("only")?)?;
+            some_case(&args, sub, results.is_empty())?;
             emit(&args, "repos", &repos::table(&results), &results)?;
             let ok = results
                 .iter()
