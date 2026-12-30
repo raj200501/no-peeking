@@ -5,8 +5,9 @@
 //! Only what the audit needs is implemented: iterate over regular members,
 //! hand each one's name, modification time and bytes to a callback, never hold
 //! more than one member in memory. Members larger than the caller's limit are
-//! counted and skipped. Zip64, encryption and compression methods other than
-//! stored and deflate are reported as unsupported rather than guessed at.
+//! counted and skipped. Zip64, protected members and compression methods
+//! other than stored and deflate are reported as unsupported rather than
+//! guessed at.
 
 use flate2::read::{DeflateDecoder, GzDecoder};
 use std::fs::File;

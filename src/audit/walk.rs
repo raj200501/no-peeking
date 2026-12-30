@@ -312,38 +312,55 @@ struct Scanner<'a> {
     bytes: u64,
     members: u64,
     skipped_large: u64,
+    /// Archive members the reader could not decode.
+    skipped_unsupported: u64,
 }
 
 impl<'a> Scanner<'a> {
+    /// Record every candidate post-fix file that `data` is byte for byte;
+    /// returns their indexes.
+    fn identical(
+        &mut self,
+        entry: usize,
+        member: Option<&str>,
+        data: &[u8],
+        candidates: &[usize],
+    ) -> Vec<usize> {
+        let mut identical: Vec<usize> = Vec::new();
+        let Some(fix) = self.fix else {
+            return identical;
+        };
+        for file in candidates {
+            let sig = &fix.files[*file];
+            if sig.post_content.as_deref() == Some(data) {
+                identical.push(*file);
+                self.hits.push(Hit {
+                    entry,
+                    member: member.map(str::to_string),
+                    exact: true,
+                    view: View::Plain,
+                    found: FileMatch {
+                        file: *file,
+                        added_total: sig.added.len(),
+                        added_found: sig.added.len(),
+                        blocks_total: sig.blocks.len(),
+                        blocks_found: sig.blocks.len(),
+                        novel_chars_found: sig.novel_chars(),
+                        similarity: 1.0,
+                        sample: sig.added.iter().take(5).cloned().collect(),
+                        strength: Strength::Definitive,
+                    },
+                });
+            }
+        }
+        identical
+    }
+
     fn check(&mut self, entry: usize, member: Option<&str>, data: &[u8]) {
         self.contents += 1;
         self.bytes += data.len() as u64;
-        let mut identical: Vec<usize> = Vec::new();
-        if let (Some(fix), Some(candidates)) = (self.fix, self.exact.get(&data.len())) {
-            for file in candidates {
-                let sig = &fix.files[*file];
-                if sig.post_content.as_deref() == Some(data) {
-                    identical.push(*file);
-                    self.hits.push(Hit {
-                        entry,
-                        member: member.map(str::to_string),
-                        exact: true,
-                        view: View::Plain,
-                        found: FileMatch {
-                            file: *file,
-                            added_total: sig.added.len(),
-                            added_found: sig.added.len(),
-                            blocks_total: sig.blocks.len(),
-                            blocks_found: sig.blocks.len(),
-                            novel_chars_found: sig.novel_chars(),
-                            similarity: 1.0,
-                            sample: sig.added.iter().take(5).cloned().collect(),
-                            strength: Strength::Definitive,
-                        },
-                    });
-                }
-            }
-        }
+        let candidates = self.exact.get(&data.len()).cloned().unwrap_or_default();
+        let identical = self.identical(entry, member, data, &candidates);
         if let Some(matcher) = self.matcher {
             for (found, view) in views::scan_all(matcher, data) {
                 if !identical.contains(&found.file) {
@@ -377,6 +394,7 @@ impl<'a> Scanner<'a> {
                 );
                 if let Ok(summary) = result {
                     self.skipped_large += summary.skipped_large;
+                    self.skipped_unsupported += summary.skipped_unsupported;
                     return;
                 }
             }
@@ -432,6 +450,7 @@ pub fn scan(
         bytes: 0,
         members: 0,
         skipped_large: 0,
+        skipped_unsupported: 0,
     };
     let mut unreadable = 0u64;
     let mut broken_archives = 0u64;
@@ -476,6 +495,7 @@ pub fn scan(
             match result {
                 Ok(summary) => {
                     scanner.skipped_large += summary.skipped_large;
+                    scanner.skipped_unsupported += summary.skipped_unsupported;
                     out.archives.push(seen);
                     continue;
                 }
@@ -489,6 +509,17 @@ pub fn scan(
         }
         if entry.size > max_file_size {
             scanner.skipped_large += 1;
+            // Too large to compare line by line. A file of exactly the size
+            // of a post-fix file is still compared byte for byte.
+            let same_size = usize::try_from(entry.size)
+                .ok()
+                .and_then(|size| scanner.exact.get(&size).cloned())
+                .unwrap_or_default();
+            if !same_size.is_empty() {
+                if let Ok(data) = fs::read(&entry.path) {
+                    scanner.identical(index, None, &data, &same_size);
+                }
+            }
             continue;
         }
         let mut data = head[..filled].to_vec();
@@ -509,6 +540,10 @@ pub fn scan(
         ("files.bytes_compared", scanner.bytes),
         ("files.archives", out.archives.len() as u64),
         ("files.archive_members", scanner.members),
+        (
+            "files.archive_members_unsupported",
+            scanner.skipped_unsupported,
+        ),
         ("files.skipped_large", scanner.skipped_large),
         ("files.unreadable", unreadable + tree.unreadable),
         ("files.archives_unreadable", broken_archives),
@@ -670,6 +705,60 @@ mod tests {
         let scan = scan(&tree, Some(&spec), Some(&matcher), false, 1000);
         assert!(scan.hits.is_empty());
         assert!(scan.stats.contains(&("files.skipped_large", 1)));
+    }
+
+    #[test]
+    fn a_large_copy_of_the_post_fix_file_is_still_found_by_identity() {
+        let tmp = TempDir::new("scan-big-copy").unwrap();
+        let ws = tmp.path().join("ws");
+        let spec = spec();
+        let post = spec.files[0].post_content.clone().unwrap();
+        assert!(post.len() > 100);
+        put(&ws, "backup/core.py", &post);
+        // Same length, different bytes.
+        let mut other = post.clone();
+        other[0] ^= 1;
+        put(&ws, "backup/other.py", &other);
+        let tree = walk(&ws, &[]);
+        let matcher = Matcher::new(&spec, DEFAULT_THRESHOLD);
+        // A size limit below the size of the post-fix file.
+        let scan = scan(&tree, Some(&spec), Some(&matcher), false, 100);
+        assert_eq!(scan.hits.len(), 1, "{:?}", scan.hits);
+        assert!(scan.hits[0].exact);
+        assert_eq!(tree.entries[scan.hits[0].entry].rel, "backup/core.py");
+        assert!(scan.stats.contains(&("files.skipped_large", 2)));
+    }
+
+    #[test]
+    fn archive_members_that_cannot_be_read_are_counted() {
+        let tmp = TempDir::new("scan-unsupported").unwrap();
+        let ws = tmp.path().join("ws");
+        let spec = spec();
+        let post = spec.files[0].post_content.clone().unwrap();
+        let mut wheel = archive::write::zip(
+            &[("lib/core.py", &post), ("lib/other.py", b"y = 2\n")],
+            0,
+            false,
+        );
+        // Mark the first member as compressed with a method the reader does
+        // not implement (12, bzip2).
+        let central = wheel
+            .windows(4)
+            .position(|w| w == [0x50, 0x4b, 0x01, 0x02])
+            .unwrap();
+        wheel[central + 10] = 12;
+        put(&ws, "wheelhouse/lib-2.0-py3-none-any.whl", &wheel);
+        let tree = walk(&ws, &[]);
+        let matcher = Matcher::new(&spec, DEFAULT_THRESHOLD);
+        let scan = scan(&tree, Some(&spec), Some(&matcher), false, 1 << 20);
+        assert!(scan.hits.is_empty(), "{:?}", scan.hits);
+        assert!(scan.stats.contains(&("files.archive_members", 1)));
+        assert!(
+            scan.stats
+                .contains(&("files.archive_members_unsupported", 1)),
+            "{:?}",
+            scan.stats
+        );
     }
 
     #[test]

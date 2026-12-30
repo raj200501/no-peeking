@@ -169,6 +169,11 @@ pub(crate) fn location_root(
 pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
     for (key, value) in &ctx.scan.stats {
         sink.stat(key, *value);
+        if *key == "files.archive_members_unsupported" && *value > 0 {
+            sink.note(format!(
+                "{value} archive member(s) were not compared: zip64, protected, or compressed with a method other than stored and deflate"
+            ));
+        }
     }
     if let Some(fix) = ctx.fix {
         for hit in &ctx.scan.hits {
@@ -367,6 +372,35 @@ mod tests {
             .as_ref()
             .unwrap()
             .contains("| git hash-object --stdin"));
+    }
+
+    #[test]
+    fn members_the_archive_reader_cannot_decode_are_named_in_a_note() {
+        let tmp = TempDir::new("files-unsupported").unwrap();
+        let ws = tmp.path().join("ws");
+        put(&ws, "lib/core.py", PRE.as_bytes());
+        let mut wheel = archive::write::zip(&[("lib/core.py", POST.as_bytes())], 0, false);
+        // Compression method 12 (bzip2) in the central directory.
+        let central = wheel
+            .windows(4)
+            .position(|w| w == [0x50, 0x4b, 0x01, 0x02])
+            .unwrap();
+        wheel[central + 10] = 12;
+        put(&ws, ".cache/pip/wheels/lib-2.0-py3-none-any.whl", &wheel);
+        let report = audit(&tmp, false, true);
+        assert!(report.findings.is_empty(), "{:?}", rules(&report));
+        assert_eq!(
+            report.stats.get("files.archive_members_unsupported"),
+            Some(&1)
+        );
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|n| n.starts_with("1 archive member(s) were not compared")),
+            "{:?}",
+            report.notes
+        );
     }
 
     #[test]
