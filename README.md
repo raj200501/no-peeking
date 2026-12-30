@@ -93,7 +93,8 @@ is written out in [docs/METHOD.md](docs/METHOD.md).
 without caches and leftovers, builds a new repository that holds one commit
 with the tree of the original `HEAD` and nothing else, and then runs `audit
 --strict` on the copy. If that audit is not clean the copy is deleted again
-and the exit status is 1. The report lists everything that was removed.
+and the exit status is 1. The report lists everything that was removed, and
+every tracked file whose content in the copy is not that of the commit.
 
 ## Quickstart
 

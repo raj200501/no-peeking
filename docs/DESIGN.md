@@ -416,7 +416,11 @@ What the sealed copy is, and why it is built this way (`src/seal.rs`):
   the workspace, special files, and whatever `--exclude` names. A nested
   checkout loses its `.git` and stays as plain files. A tracked file is never
   removed, whatever its name, and `--exclude` on a tracked path is an error:
-  the snapshot is what the task is.
+  the snapshot is what the task is. The copy is therefore not always the
+  commit: the report lists the tracked files that are modified or missing
+  and counts the files the commit does not hold, so that nobody takes one
+  for the other. The index is not copied; what was staged shows in the copy
+  as a modified or an untracked file, and a note says when that happened.
 * **Installed packages, vendored trees and build outputs stay.** They may be
   needed to run the task. If one of them holds the fix, verification says so
   and the seal is refused; the operator fixes the environment or excludes the

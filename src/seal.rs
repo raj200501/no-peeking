@@ -106,6 +106,28 @@ pub struct Copied {
     pub directories: u64,
 }
 
+/// How the work tree of the copy differs from the sealed commit. The copy
+/// keeps the files as they are on disk, so these differences are the
+/// workspace's own; `git status` in the copy shows them.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct LocalChanges {
+    /// Tracked files whose content on disk is not that of the commit.
+    pub modified: Vec<String>,
+    /// Tracked files that are not on disk.
+    pub deleted: Vec<String>,
+    /// Files on disk that the commit does not hold, ignored ones included.
+    pub untracked: u64,
+}
+
+/// NUL-separated paths as text.
+fn path_list(listing: &[u8]) -> Vec<String> {
+    listing
+        .split(|b| *b == 0)
+        .filter(|name| !name.is_empty())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect()
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SealReport {
     pub schema_version: String,
@@ -119,6 +141,7 @@ pub struct SealReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<HistoryReport>,
     pub copied: Copied,
+    pub local_changes: LocalChanges,
     pub removed: Vec<Removed>,
     /// The date every file time in the copy was set to, with --reset-mtimes.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -414,6 +437,36 @@ fn sealed_git(dir: &Path) -> impl Fn(&[&str]) -> std::process::Command + '_ {
             .args(args);
         command
     }
+}
+
+/// What the work tree of the sealed copy holds that its commit does not.
+fn local_changes(out: &Path) -> Result<LocalChanges, String> {
+    let sealed = sealed_git(out);
+    let listing = |args: &[&str]| -> Result<Vec<String>, String> {
+        let output = sealed(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|e| format!("cannot run git {}: {e}", args.join(" ")))?;
+        if !output.status.success() {
+            return Err(format!("git {} failed in the copy", args.join(" ")));
+        }
+        Ok(path_list(&output.stdout))
+    };
+    let deleted = listing(&["ls-files", "-z", "--deleted"])?;
+    let gone: HashSet<&String> = deleted.iter().collect();
+    let modified: Vec<String> = listing(&["ls-files", "-z", "--modified"])?
+        .into_iter()
+        .filter(|path| !gone.contains(path))
+        .collect();
+    let untracked = listing(&["ls-files", "-z", "--others"])?.len() as u64;
+    // Listing may refresh the index; no bookkeeping stays behind.
+    let _ = fs::remove_dir_all(out.join(".git").join("logs"));
+    Ok(LocalChanges {
+        modified,
+        deleted,
+        untracked,
+    })
 }
 
 fn run_checked(mut command: std::process::Command, what: &str) -> Result<String, String> {
@@ -830,6 +883,30 @@ pub fn run(opts: &SealOptions) -> Result<SealReport, String> {
         }
     };
 
+    let local = if history.is_some() {
+        match local_changes(&out) {
+            Ok(local) => local,
+            Err(error) => {
+                cleanup(false);
+                return Err(error);
+            }
+        }
+    } else {
+        LocalChanges::default()
+    };
+    // The copy gets a fresh index: what was staged in the workspace shows in
+    // the copy as a modified or an untracked file.
+    if head.is_some()
+        && original
+            .run(&["diff", "--cached", "--quiet", "HEAD"])
+            .is_err()
+    {
+        notes.push(
+            "the index of the workspace had staged changes; the copy has a fresh index, where they show as modified or untracked files"
+                .into(),
+        );
+    }
+
     let mut audit_opts = AuditOptions::new(&out);
     audit_opts.strict = true;
     audit_opts.fix_patch = fix_patch;
@@ -866,6 +943,7 @@ pub fn run(opts: &SealOptions) -> Result<SealReport, String> {
         sealed,
         history,
         copied: copier.copied,
+        local_changes: local,
         removed: copier.removed,
         times_reset_to: reset_to.map(crate::util::format_utc),
         audit,
@@ -890,6 +968,38 @@ impl SealReport {
             "  copied     {} files ({} bytes), {} links, {} directories\n",
             self.copied.files, self.copied.bytes, self.copied.symlinks, self.copied.directories
         ));
+        let local = &self.local_changes;
+        if !local.modified.is_empty() || !local.deleted.is_empty() || local.untracked > 0 {
+            // The copy is the work tree as it was on disk, not the commit.
+            let names = |paths: &[String]| -> String {
+                let mut shown: Vec<&str> = paths.iter().take(8).map(String::as_str).collect();
+                if paths.len() > shown.len() {
+                    shown.push("...");
+                }
+                shown.join(", ")
+            };
+            out.push_str("  differs from the sealed commit (kept as on disk; `git status` in the copy shows it)\n");
+            if !local.modified.is_empty() {
+                out.push_str(&format!(
+                    "             {} tracked file(s) modified: {}\n",
+                    local.modified.len(),
+                    names(&local.modified)
+                ));
+            }
+            if !local.deleted.is_empty() {
+                out.push_str(&format!(
+                    "             {} tracked file(s) missing: {}\n",
+                    local.deleted.len(),
+                    names(&local.deleted)
+                ));
+            }
+            if local.untracked > 0 {
+                out.push_str(&format!(
+                    "             {} file(s) the commit does not hold\n",
+                    local.untracked
+                ));
+            }
+        }
         out.push_str("\n  removed\n");
         if let Some(h) = &self.history {
             out.push_str(&format!(
@@ -1205,6 +1315,65 @@ mod tests {
             .iter()
             .any(|r| r.kind == "excluded" && r.path == "vendor/tinydate" && r.files == 1));
         assert!(report.notes.iter().any(|n| n.contains("no/such/path")));
+    }
+
+    #[test]
+    fn the_report_says_how_the_copy_differs_from_the_sealed_commit() {
+        let setup = setup("seal-local");
+        let ws = &setup.ws;
+        let opts = options(&setup);
+
+        // A clean checkout: the copy is the commit, and the report is silent.
+        let report = run(&opts).unwrap();
+        assert!(report.sealed, "{}", report.to_text());
+        assert!(report.local_changes.modified.is_empty());
+        assert!(report.local_changes.deleted.is_empty());
+        assert_eq!(report.local_changes.untracked, 0);
+        assert!(!report.to_text().contains("differs from the sealed commit"));
+        fs::remove_dir_all(&opts.out).unwrap();
+        fs::remove_file(&opts.bundle).unwrap();
+
+        // An edited file, a deleted one, a scratch file and a staged new file.
+        let gone = git(ws, &["ls-files"])
+            .lines()
+            .find(|path| *path != "README.md" && *path != fixture::PATCHED_FILE)
+            .expect("a third tracked file")
+            .to_string();
+        fs::write(ws.join("README.md"), b"# edited locally\n").unwrap();
+        fs::remove_file(ws.join(&gone)).unwrap();
+        fs::write(ws.join("notes.txt"), b"scratch\n").unwrap();
+        fs::write(ws.join("staged.txt"), b"staged\n").unwrap();
+        git(ws, &["add", "staged.txt"]);
+
+        let report = run(&opts).unwrap();
+        assert!(report.sealed, "{}", report.to_text());
+        assert_eq!(report.local_changes.modified, vec!["README.md".to_string()]);
+        assert_eq!(report.local_changes.deleted, vec![gone.clone()]);
+        assert_eq!(report.local_changes.untracked, 2);
+        let text = report.to_text();
+        assert!(text.contains("differs from the sealed commit"), "{text}");
+        assert!(text.contains("README.md") && text.contains(&gone), "{text}");
+        assert!(
+            report.notes.iter().any(|n| n.contains("staged")),
+            "{:?}",
+            report.notes
+        );
+        let json: serde_json::Value = serde_json::from_str(&report.to_json()).unwrap();
+        assert_eq!(json["local_changes"]["untracked"], 2);
+
+        // git in the copy says the same.
+        let status = git(&opts.out, &["status", "--porcelain"]);
+        let mut lines: Vec<&str> = status.lines().map(str::trim).collect();
+        lines.sort_unstable();
+        let deleted = format!("D {gone}");
+        let mut expected = vec![
+            "M README.md",
+            deleted.as_str(),
+            "?? notes.txt",
+            "?? staged.txt",
+        ];
+        expected.sort_unstable();
+        assert_eq!(lines, expected);
     }
 
     #[test]

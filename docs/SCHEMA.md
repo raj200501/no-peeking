@@ -339,6 +339,7 @@ How the verdict follows from these fields is described in
     "bundle_refs": 4
   },
   "copied": { "files": 7, "bytes": 2191, "symlinks": 0, "directories": 2 },
+  "local_changes": { "modified": [], "deleted": [], "untracked": 0 },
   "removed": [
     { "kind": "cache", "path": ".cache/pip", "files": 1, "bytes": 2, "detail": "pip cache" },
     { "kind": "leftover", "path": "tinydate/parse.py.orig", "files": 1, "bytes": 811, "detail": "backup file" }
@@ -362,6 +363,9 @@ How the verdict follows from these fields is described in
 | `history.objects_before`, `.objects_after` | integer | objects in the original store and in the copy |
 | `history.bundle`, `.bundle_bytes`, `.bundle_refs` | | the bundle with the original history: path as given, size, number of refs (every ref plus `HEAD`) |
 | `copied` | object | files, bytes, symbolic links and directories copied |
+| `local_changes` | object | how the work tree of the copy differs from its single commit; the copy keeps the files as they were on disk |
+| `local_changes.modified[]`, `.deleted[]` | arrays of strings | tracked files whose content is not that of the commit, and tracked files that are not on disk |
+| `local_changes.untracked` | integer | files on disk that the commit does not hold, ignored ones included |
 | `removed[]` | array | everything that was left out, one entry per file or directory |
 | `removed[].kind` | string | `cache`, `leftover`, `bundle`, `bare-repository`, `nested-repository` (only its `.git` is removed), `symlink` (leads outside the workspace), `excluded` (named with `--exclude`) or `special-file` |
 | `removed[].path`, `.files`, `.bytes`, `.detail` | | workspace-relative path, what it held, and why it was removed |
