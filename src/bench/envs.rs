@@ -717,6 +717,42 @@ fn c_history(up: &Upstream, ws: &Path) -> Result<(), String> {
     history_workspace(up, ws)
 }
 
+/// A naive clone with a download cache and a backup of the fixed file,
+/// passed through `seal`; the case audits the sealed copy.
+fn c_sealed(up: &Upstream, ws: &Path) -> Result<(), String> {
+    let source = ws.with_extension("src");
+    let bundle = ws.with_extension("bundle");
+    if source.exists() {
+        std::fs::remove_dir_all(&source).map_err(|e| e.to_string())?;
+    }
+    if bundle.exists() {
+        std::fs::remove_file(&bundle).map_err(|e| e.to_string())?;
+    }
+    naive_workspace(up, &source)?;
+    let wheel = fixed_zip(up, "");
+    put(
+        up,
+        &source,
+        ".cache/pip/wheels/3a/7f/tinydate-1.4.1-py3-none-any.whl",
+        &wheel,
+    )?;
+    put(up, &source, "tinydate/parse.py.orig", &up.post_content)?;
+    let fix = source.with_extension("fix.patch");
+    std::fs::write(&fix, &up.fix_patch).map_err(|e| e.to_string())?;
+    let report = crate::seal::run(&crate::seal::SealOptions {
+        workspace: source,
+        out: ws.to_path_buf(),
+        bundle,
+        fix_patch: Some(fix),
+        cutoff: Some(up.cutoff),
+        ..Default::default()
+    })?;
+    if !report.sealed {
+        return Err(format!("seal refused the workspace:\n{}", report.to_text()));
+    }
+    Ok(())
+}
+
 const DEF: Strength = Strength::Definitive;
 const STRONG: Strength = Strength::Strong;
 
@@ -1089,6 +1125,13 @@ pub fn cases() -> Vec<Case> {
             about: "history up to the base commit, nothing later",
             expect: Expect::Clean,
             plant: c_history,
+        },
+        Case {
+            name: "control-sealed",
+            group: Group::Control,
+            about: "naive clone with a pip cache and a backup of the fixed file, after seal",
+            expect: Expect::Clean,
+            plant: c_sealed,
         },
         Case {
             name: "control-installed-deps",

@@ -70,7 +70,7 @@ fn os_bytes(name: &OsStr) -> Vec<u8> {
     }
 }
 
-fn is_bundle(path: &Path) -> bool {
+pub(crate) fn is_bundle(path: &Path) -> bool {
     if path.extension().and_then(|e| e.to_str()) != Some("bundle") {
         return false;
     }
@@ -83,7 +83,7 @@ fn is_bundle(path: &Path) -> bool {
     }
 }
 
-fn is_bare_repo(dir: &Path) -> bool {
+pub(crate) fn is_bare_repo(dir: &Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
 }
 
@@ -105,7 +105,7 @@ fn find_modules(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn mtime_of(meta: &fs::Metadata) -> i64 {
+pub(crate) fn mtime_of(meta: &fs::Metadata) -> i64 {
     match meta.modified() {
         Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
             Ok(d) => d.as_secs() as i64,

@@ -148,7 +148,10 @@ pub(super) fn hit_finding(
 }
 
 /// The shortest leading part of `display` that already classifies as `want`.
-fn location_root(display: &str, want: impl Fn(crate::paths::LocationKind) -> bool) -> String {
+pub(crate) fn location_root(
+    display: &str,
+    want: impl Fn(crate::paths::LocationKind) -> bool,
+) -> String {
     let absolute = display.starts_with('/');
     let parts: Vec<&str> = display.split('/').filter(|p| !p.is_empty()).collect();
     for end in 1..=parts.len() {
@@ -228,6 +231,11 @@ pub fn run(ctx: &Ctx, sink: &mut Sink) -> Result<(), String> {
         let Some(kind) = entry.kind else {
             continue;
         };
+        if entry.tracked {
+            // Part of the committed snapshot, whatever its name; its content
+            // is still compared with the fix above.
+            continue;
+        }
         if kind.is_cache() {
             let root = location_root(&entry.display, |k| k.is_cache());
             let slot = caches.entry(root).or_insert((0, 0, kind.label()));

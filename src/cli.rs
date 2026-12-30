@@ -3,6 +3,7 @@
 
 use crate::audit::{self, AuditOptions};
 use crate::bench;
+use crate::seal;
 use crate::trace;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -18,6 +19,10 @@ USAGE:
                    [--workspace DIR] [--audit REPORT.json]
                    [--transcript-format native|chat|blocks|trajectory]
                    [--format text|json]
+  no-peeking seal --workspace DIR --out DIR --bundle FILE
+                  [--fix PATCH] [--fix-commit SHA] [--tests PATCH] [--cutoff DATE]
+                  [--exclude PATH]... [--reset-mtimes] [--keep-failed]
+                  [--format text|json]
   no-peeking bench envs [--work DIR] [--out DIR] [--only NAME]
   no-peeking --help | --version
 
@@ -39,6 +44,17 @@ trace   Attribute each added line of the agent's final patch to the
         --audit REPORT     JSON report of `audit`; reads of the locations it
                            names count as reads of a leak location
         Verdict: derived, retrieved or mixed.
+seal    Copy the workspace to --out without its leak channels, then audit
+        the copy in strict mode and fail unless it is clean.
+        --out DIR          the sealed copy; must not exist or be empty
+        --bundle FILE      receives the original history (every ref), to be
+                           restored at scoring time; never placed in the copy
+        --fix, --fix-commit, --tests, --cutoff
+                           as for audit: also verify the copy against them
+        --exclude PATH     leave this untracked file or directory out
+        --reset-mtimes     set every file time in the copy to the date of the
+                           commit the task starts from
+        --keep-failed      keep the copy and the bundle when verification fails
 bench   Build the synthetic corpus and report detection results.
 
 EXIT CODES: 0 clean, 1 findings, 2 usage or internal error.
@@ -234,6 +250,48 @@ fn cmd_trace(rest: &[String]) -> Result<u8, String> {
     Ok(if report.clean { 0 } else { 1 })
 }
 
+fn cmd_seal(rest: &[String]) -> Result<u8, String> {
+    let args = Args::parse(
+        rest,
+        &[
+            "workspace",
+            "out",
+            "bundle",
+            "fix",
+            "fix-commit",
+            "tests",
+            "cutoff",
+            "exclude",
+            "format",
+        ],
+        &["keep-failed", "reset-mtimes"],
+    )?;
+    args.no_positional()?;
+    let format = format_of(&args, &["text", "json"])?;
+    let cutoff = match args.one("cutoff")? {
+        Some(text) => Some(crate::util::parse_time(text)?),
+        None => None,
+    };
+    let opts = seal::SealOptions {
+        workspace: PathBuf::from(args.required("workspace")?),
+        out: PathBuf::from(args.required("out")?),
+        bundle: PathBuf::from(args.required("bundle")?),
+        fix_patch: args.one("fix")?.map(PathBuf::from),
+        fix_commit: args.one("fix-commit")?.map(str::to_string),
+        tests_patch: args.one("tests")?.map(PathBuf::from),
+        cutoff,
+        exclude: args.many("exclude").to_vec(),
+        keep_failed: args.flag("keep-failed"),
+        reset_mtimes: args.flag("reset-mtimes"),
+    };
+    let report = seal::run(&opts)?;
+    match format.as_str() {
+        "json" => println!("{}", report.to_json()),
+        _ => print!("{}", report.to_text()),
+    }
+    Ok(if report.sealed { 0 } else { 1 })
+}
+
 /// Run the command line. `Ok(code)` is the process exit code; `Err` is a
 /// usage or internal error (exit code 2).
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -252,6 +310,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         }
         "audit" => cmd_audit(rest),
         "trace" => cmd_trace(rest),
+        "seal" => cmd_seal(rest),
         "bench" => bench::cli(rest),
         other => Err(format!("unknown command '{other}'")),
     }
