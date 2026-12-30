@@ -35,7 +35,9 @@ First version. Not tagged; there are no release binaries yet.
 * `bench figure` draws `bench/results/verdicts.svg` from the committed
   result files; `tests/figure.rs` fails when the figure is not what the
   command draws.
-* Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`.
+* Documentation: `docs/DESIGN.md`, `docs/METHOD.md`, `docs/SCHEMA.md`, and
+  `docs/PAPER.md`, a short technical report whose tables are copied from
+  the committed results.
 * Checks: `scripts/property-sweep.sh` runs the property tests over a range
   of seeds, and `tests/docs.rs` checks the links, anchors, file names and
   tables of the Markdown files and the width of the README code blocks.
