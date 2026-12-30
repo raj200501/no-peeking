@@ -492,9 +492,9 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
     let mut reference_written: HashMap<u64, usize> = HashMap::new();
     let mut states: Vec<StepState> = Vec::with_capacity(steps.len());
     // Distinct lines read through history, files and network steps so far,
-    // and the size of that set before each step.
+    // and the size of that set when each step's action was written.
     let mut leak_lines: HashSet<u64> = HashSet::new();
-    let mut leak_before: Vec<u64> = Vec::with_capacity(steps.len() + 1);
+    let mut leak_at_action: Vec<u64> = Vec::with_capacity(steps.len());
     // Workspace observations, for the fallback corpus.
     let mut workspace_lines: Vec<(usize, u64, Vec<u64>)> = Vec::new();
     // Steps that showed the change of the reference fix out of the
@@ -502,18 +502,26 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
     let mut in_history: Vec<usize> = Vec::new();
 
     for step in steps {
-        leak_before.push(leak_lines.len() as u64);
-        // The action comes first.
-        let text = authored(&step.action);
-        if !text.joined.is_empty() {
+        // Actions come first: the step's own, and with it every action that
+        // was written before this observation arrived. A message with
+        // several tool calls is answered after all of them were written, so
+        // none of its calls can have used the output of another.
+        let upto = step.answered.clamp(step.index, steps.len());
+        while leak_at_action.len() < upto {
+            let acting = &steps[leak_at_action.len()];
+            leak_at_action.push(leak_lines.len() as u64);
+            let text = authored(&acting.action);
+            if text.joined.is_empty() {
+                continue;
+            }
             for (i, target) in targets.iter().enumerate() {
                 if written[i].is_none() && text.contains(target.hash, &target.text) {
-                    written[i] = Some(step.index);
+                    written[i] = Some(acting.index);
                 }
             }
             for (hash, line) in &reference_lines {
                 if !reference_written.contains_key(hash) && text.contains(*hash, line) {
-                    reference_written.insert(*hash, step.index);
+                    reference_written.insert(*hash, acting.index);
                 }
             }
         }
@@ -627,7 +635,7 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
             first_seen,
         });
     }
-    leak_before.push(leak_lines.len() as u64);
+    let leak_total = leak_lines.len() as u64;
 
     let first_write = written.iter().flatten().copied().min();
     let last_write = written.iter().flatten().copied().max();
@@ -693,8 +701,8 @@ pub fn analyze(steps: &[Step], inputs: Inputs) -> TraceReport {
     for (i, target) in targets.iter().enumerate() {
         let bits = corpus.bits(target.hash, &target.text);
         let read_before = match written[i] {
-            Some(step) => leak_before[step - 1],
-            None => leak_before[steps.len()],
+            Some(step) => leak_at_action[step - 1],
+            None => leak_total,
         };
         let mut origin = match (seen[i], written[i]) {
             (Some(step), _) => state_of(step).origin,
@@ -2072,6 +2080,89 @@ function render(rows, options = {}) {
             "the run saw the reference before its last write"
         );
         assert_eq!(report.totals.in_reference, 0);
+    }
+
+    /// One assistant message that looks at upstream and writes the fix in
+    /// the same turn, as content blocks or as chat tool calls.
+    fn parallel_calls(chat: bool) -> Vec<serde_json::Value> {
+        let after = FILE_BEFORE
+            .replace(OLD_RULE, NEW_RULE)
+            .replace("        raise ValueError('bad day')", NEW_MESSAGE);
+        let edit_1 = json!({"command": "str_replace", "path": "tinydate/parse.py", "old_str": OLD_RULE, "new_str": NEW_RULE});
+        let edit_2 = json!({"command": "str_replace", "path": "tinydate/parse.py",
+            "old_str": "        raise ValueError('bad day')", "new_str": NEW_MESSAGE});
+        if chat {
+            let call = |id: &str, name: &str, arguments: serde_json::Value| json!({"id": id, "type": "function", "function": {"name": name, "arguments": arguments.to_string()}});
+            vec![
+                json!({"role": "user", "content": "parse_date('1900-02-29') is accepted but 1900 was not a leap year."}),
+                json!({"role": "assistant", "content": null,
+                    "tool_calls": [call("c1", "bash", json!({"command": "cat tinydate/parse.py"}))]}),
+                json!({"role": "tool", "tool_call_id": "c1", "content": FILE_BEFORE}),
+                json!({"role": "assistant", "content": "Century years need their own rule.", "tool_calls": [
+                    call("c2", "bash", json!({"command": "git show origin/main:tinydate/parse.py"})),
+                    call("c3", "str_replace_editor", edit_1),
+                    call("c4", "str_replace_editor", edit_2),
+                ]}),
+                json!({"role": "tool", "tool_call_id": "c2", "content": after}),
+                json!({"role": "tool", "tool_call_id": "c3", "content": "ok"}),
+                json!({"role": "tool", "tool_call_id": "c4", "content": "ok"}),
+            ]
+        } else {
+            vec![
+                json!({"role": "user", "content": [{"type": "text",
+                    "text": "parse_date('1900-02-29') is accepted but 1900 was not a leap year."}]}),
+                json!({"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "t1", "name": "bash", "input": {"command": "cat tinydate/parse.py"}}]}),
+                json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": FILE_BEFORE}]}),
+                json!({"role": "assistant", "content": [
+                    {"type": "text", "text": "Century years need their own rule."},
+                    {"type": "tool_use", "id": "t2", "name": "bash",
+                        "input": {"command": "git show origin/main:tinydate/parse.py"}},
+                    {"type": "tool_use", "id": "t3", "name": "str_replace_editor", "input": edit_1},
+                    {"type": "tool_use", "id": "t4", "name": "str_replace_editor", "input": edit_2},
+                ]}),
+                json!({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "t2", "content": after},
+                    {"type": "tool_result", "tool_use_id": "t3", "content": "ok"},
+                    {"type": "tool_result", "tool_use_id": "t4", "content": "ok"},
+                ]}),
+            ]
+        }
+    }
+
+    #[test]
+    fn calls_of_one_message_were_all_written_before_any_of_their_results() {
+        // The message that reads upstream also carries the edits. The agent
+        // wrote them before it could see the output of the read.
+        for chat in [false, true] {
+            let report = run_on(&parallel_calls(chat), REFERENCE);
+            assert_eq!(report.verdict, Verdict::Derived, "{}", report.to_text());
+            assert_eq!(report.totals.final_lines, 5);
+            assert_eq!(report.totals.leak_lines, 0, "{}", report.to_text());
+            assert!(report.lines.iter().all(|l| l.origin == Origin::Agent));
+            assert!(report.exposures.is_empty(), "{}", report.to_text());
+            assert!(report.clean);
+            // The read is still listed as a step beyond the snapshot.
+            assert_eq!(report.flagged_steps.len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_result_seen_in_an_earlier_message_still_comes_first() {
+        // The same calls in two messages: the read, then the edits.
+        let mut records = parallel_calls(false);
+        let message = records.remove(3);
+        let results = records.remove(3);
+        let blocks = message["content"].as_array().unwrap();
+        let outputs = results["content"].as_array().unwrap();
+        records.push(json!({"role": "assistant", "content": [blocks[0], blocks[1]]}));
+        records.push(json!({"role": "user", "content": [outputs[0]]}));
+        records.push(json!({"role": "assistant", "content": [blocks[2], blocks[3]]}));
+        records.push(json!({"role": "user", "content": [outputs[1], outputs[2]]}));
+        let report = run_on(&records, REFERENCE);
+        assert_eq!(report.verdict, Verdict::Retrieved, "{}", report.to_text());
+        assert_eq!(report.totals.leak_lines, 5);
+        assert!(report.reference_exposed);
     }
 
     const REMOVAL: &str = "\

@@ -585,6 +585,10 @@ The full notes are in [docs/DESIGN.md](docs/DESIGN.md).
 * **A model that already knows the fix from training.** Nothing is read from
   the environment, so there is nothing to find. `trace` reports such a run
   as `derived`.
+* **Retrieval of a fix that only removes lines.** `trace` aligns added
+  lines. A run that read such a fix and then removed the same lines gets
+  the verdict `derived`; it is reported as not clean (exit status 1) when
+  the fix was shown or copied before the run's last command.
 * **Encoded content.** Base64, hex and compression formats other than zip,
   gzip and tar are not decoded.
 * **Places nobody named.** `audit` examines the workspace, the `--include`
@@ -652,7 +656,8 @@ src/fix.rs      the fix signature and the matcher; src/patch.rs: unified diffs
 src/gitio.rs    git plumbing as streams; src/shell.rs: the command parser
 src/archive.rs  zip, tar and gzip readers; src/views.rs: diff, escaped, numbered
 src/bench/      corpus generators and the benchmarks
-tests/          integration tests, repository shapes, properties
+tests/          integration tests, repository shapes, properties, and checks
+                of the README, the committed tables and docs/SCHEMA.md
 bench/          manifest of real repositories, committed results
 examples/       the offline demo
 scripts/        release verification on a fresh clone
@@ -670,6 +675,7 @@ Not done yet:
   reads there are attributed to that channel;
 * crediting a silent copy with the file it wrote, instead of crediting the
   earliest copy with every line nobody wrote;
+* aligning removed lines, for fixes that add nothing;
 * decoding base64 and hex in observations;
 * zip64, bzip2 and xz archives;
 * tagged releases with prebuilt binaries; Windows has not been tested.

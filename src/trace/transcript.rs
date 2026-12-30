@@ -111,6 +111,11 @@ pub struct Step {
     pub observation: String,
     /// Record (line) of the transcript the action was read from, 1-based.
     pub record: usize,
+    /// How many steps had been written when the observation arrived. The
+    /// step's own index when the result follows its call directly; a later
+    /// one when a message carries several calls and their results come
+    /// after it. The agent wrote all of those before it saw this output.
+    pub answered: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,6 +395,7 @@ impl Builder {
             action,
             observation,
             record,
+            answered: self.steps.len() + 1,
         });
         self.steps.len() - 1
     }
@@ -422,6 +428,7 @@ impl Builder {
         if let Some(slot) = slot {
             let (_, at) = self.open.remove(slot);
             self.steps[at].observation = text;
+            self.steps[at].answered = self.steps.len();
         }
     }
 }
@@ -708,6 +715,8 @@ mod tests {
         assert_eq!(steps[0].observation, "parse_date accepts 1900-02-29");
         assert_eq!(steps[3].index, 4);
         assert_eq!(steps[3].record, 4);
+        // A record with its own output is answered before the next begins.
+        assert!(steps.iter().all(|s| s.answered == s.index));
         assert!(load("{\"type\": \"mystery\"}", None).is_err());
         assert!(load("not json", None).is_err());
         assert!(load("", None).is_err());
@@ -739,6 +748,12 @@ mod tests {
         assert_eq!(steps[3].observation, "abc123 Validate month");
         assert_eq!(steps[4].observation, "def is_leap_year(year):");
         assert_eq!(steps[5].observation, "edited");
+        // Both calls of the first message were written when their results
+        // arrived; the single call of the second is answered directly.
+        let answered: Vec<usize> = steps.iter().map(|s| s.answered).collect();
+        assert_eq!(answered, [1, 2, 3, 5, 5, 6]);
+        let records: Vec<usize> = steps.iter().map(|s| s.record).collect();
+        assert_eq!(records, [1, 2, 3, 3, 3, 6]);
         assert_eq!(
             steps[5].action,
             Action::Edit {

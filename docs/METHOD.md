@@ -16,8 +16,11 @@ the patch are not targets: they were in the repository before the agent
 started.
 
 The transcript is a list of steps. Inside a step the agent's action comes
-first and the observation second. For every target two step numbers are
-looked for:
+first and the observation second. When one message of the agent carries
+several tool calls, each call is a step, and all of them count as written
+before any of their results: the results arrive after the message, so no
+call of the message can have used the output of another. For every target
+two step numbers are looked for:
 
 * `first_written`: the first step whose action contains the line. Text the
   agent wrote is a command, the new text of an edit, the content of a file
