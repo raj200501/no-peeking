@@ -160,6 +160,18 @@ pub fn parse_time(text: &str) -> Result<i64, String> {
     Ok(day_start + hh * 3600 + mm * 60 + ss - offset)
 }
 
+/// Write to standard output. A reader that has gone away (`| head`) is not
+/// an error of the tool: what is left of the output is dropped.
+pub fn print_out(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(format!("cannot write to standard output: {e}")),
+    }
+}
+
 /// Quote a string for display in a POSIX shell command line.
 pub fn shell_quote(text: &str) -> String {
     let safe = !text.is_empty()

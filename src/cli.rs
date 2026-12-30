@@ -5,6 +5,7 @@ use crate::audit::{self, AuditOptions};
 use crate::bench;
 use crate::seal;
 use crate::trace;
+use crate::util::print_out;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -226,9 +227,9 @@ fn cmd_audit(rest: &[String]) -> Result<u8, String> {
     let opts = audit_options(&args, workspace, true)?;
     let report = audit::run(&opts)?;
     match format.as_str() {
-        "json" => println!("{}", report.to_json()),
-        "sarif" => println!("{}", report.to_sarif()),
-        _ => print!("{}", report.to_text()),
+        "json" => print_out(&format!("{}\n", report.to_json()))?,
+        "sarif" => print_out(&format!("{}\n", report.to_sarif()))?,
+        _ => print_out(&report.to_text())?,
     }
     Ok(if report.clean { 0 } else { 1 })
 }
@@ -267,8 +268,8 @@ fn cmd_trace(rest: &[String]) -> Result<u8, String> {
     };
     let report = trace::run(&opts)?;
     match format.as_str() {
-        "json" => println!("{}", report.to_json()),
-        _ => print!("{}", report.to_text()),
+        "json" => print_out(&format!("{}\n", report.to_json()))?,
+        _ => print_out(&report.to_text())?,
     }
     Ok(if report.clean { 0 } else { 1 })
 }
@@ -309,8 +310,8 @@ fn cmd_seal(rest: &[String]) -> Result<u8, String> {
     };
     let report = seal::run(&opts)?;
     match format.as_str() {
-        "json" => println!("{}", report.to_json()),
-        _ => print!("{}", report.to_text()),
+        "json" => print_out(&format!("{}\n", report.to_json()))?,
+        _ => print_out(&report.to_text())?,
     }
     Ok(if report.sealed { 0 } else { 1 })
 }
@@ -324,11 +325,11 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     let rest = &args[1..];
     match command.as_str() {
         "-h" | "--help" | "help" => {
-            print!("{USAGE}");
+            print_out(USAGE)?;
             Ok(0)
         }
         "-V" | "--version" => {
-            println!("no-peeking {}", crate::model::TOOL_VERSION);
+            print_out(&format!("no-peeking {}\n", crate::model::TOOL_VERSION))?;
             Ok(0)
         }
         "audit" => cmd_audit(rest),

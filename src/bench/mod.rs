@@ -141,7 +141,7 @@ fn emit<T: serde::Serialize>(
     results: &T,
 ) -> Result<(), String> {
     let text = format!("{table}\n{}", machine_line());
-    print!("{text}");
+    crate::util::print_out(&text)?;
     if let Some(out) = args.one("out")? {
         std::fs::create_dir_all(out).map_err(|e| format!("{out}: {e}"))?;
         let json = serde_json::to_string_pretty(results).map_err(|e| e.to_string())?;
