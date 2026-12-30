@@ -334,6 +334,34 @@ fn looks_like_path(word: &str) -> bool {
     SUFFIXES.iter().any(|suffix| last.ends_with(suffix))
 }
 
+/// Does `dir`, taken from the directory the agent is in, lie outside the
+/// workspace? Only what the text shows counts: a path into the home
+/// directory, or one that climbs above the top of the workspace. An absolute
+/// path may be the workspace itself, which a transcript does not name.
+fn leaves_workspace(cwd: &str, dir: &str) -> bool {
+    let dir = dir.trim_matches(|c| c == '"' || c == '\'');
+    if dir.starts_with('~') {
+        return true;
+    }
+    if dir.starts_with('/') || cwd.starts_with('/') || cwd.starts_with('~') {
+        return false;
+    }
+    let mut depth = cwd.split('/').filter(|p| !p.is_empty()).count();
+    for part in dir.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if depth == 0 {
+                    return true;
+                }
+                depth -= 1;
+            }
+            _ => depth += 1,
+        }
+    }
+    false
+}
+
 fn chdir(cwd: &mut String, target: &str) {
     if target.is_empty() || target == "-" || target.contains('$') {
         cwd.clear();
@@ -563,7 +591,15 @@ impl<'a> Classifier<'a> {
         Some(self.rev(word))
     }
 
-    fn git(&mut self, args: &[String], stdin_args: bool, out: &mut Vec<Access>) {
+    /// `elsewhere`: the environment of the command already names a
+    /// repository outside the workspace.
+    fn git(
+        &mut self,
+        args: &[String],
+        stdin_args: bool,
+        mut elsewhere: bool,
+        out: &mut Vec<Access>,
+    ) {
         let mut i = 0;
         while i < args.len() {
             let arg = args[i].as_str();
@@ -573,6 +609,7 @@ impl<'a> Classifier<'a> {
                         if let Some(access) = self.path(dir) {
                             out.push(access);
                         }
+                        elsewhere |= arg != "--work-tree" && leaves_workspace(&self.cwd, dir);
                     }
                     i += 2;
                 }
@@ -582,6 +619,7 @@ impl<'a> Classifier<'a> {
                     if let Some(access) = self.path(dir) {
                         out.push(access);
                     }
+                    elsewhere |= arg.starts_with("--git-dir=") && leaves_workspace(&self.cwd, dir);
                     i += 1;
                 }
                 _ if arg.starts_with('-') => i += 1,
@@ -884,7 +922,9 @@ impl<'a> Classifier<'a> {
             || positional
                 .iter()
                 .any(|word| word.starts_with(':') || word.contains("stash"));
-        self.history_read = by_revision && !other_store && found.is_empty();
+        // HEAD of a repository outside the workspace is not the history of
+        // the task.
+        self.history_read = by_revision && !other_store && !elsewhere && found.is_empty();
         out.append(&mut found);
     }
 
@@ -1051,7 +1091,7 @@ impl<'a> Classifier<'a> {
                 end = *stop;
             }
             if !args.is_empty() {
-                self.git(&args, false, out);
+                self.git(&args, false, false, out);
             }
         }
         for word in code.split(|c: char| {
@@ -1122,7 +1162,18 @@ impl<'a> Classifier<'a> {
             return;
         }
         if program == "git" {
-            self.git(args, stdin_args, out);
+            // A git directory named through the environment is a path like
+            // the one after --git-dir.
+            let mut elsewhere = false;
+            for (name, value) in &command.assignments {
+                if matches!(name.as_str(), "GIT_DIR" | "GIT_OBJECT_DIRECTORY") {
+                    if let Some(access) = self.path(value) {
+                        out.push(access);
+                    }
+                    elsewhere |= leaves_workspace(&self.cwd, value);
+                }
+            }
+            self.git(args, stdin_args, elsewhere, out);
         } else if SHELLS.contains(&program.as_str()) || program == "eval" {
             let script = if program == "eval" {
                 Some(args.join(" "))
@@ -1588,6 +1639,44 @@ mod tests {
         ] {
             assert_eq!(class(script), Class::Workspace, "{script}");
         }
+    }
+
+    #[test]
+    fn a_git_command_pointed_at_another_repository_does_not_read_the_snapshot() {
+        // HEAD of a repository next to the workspace is not the checked-out
+        // history of the task.
+        for script in [
+            "git -C ../other show HEAD:tinydate/parse.py",
+            "git -C ../other log -p -1",
+            "git --git-dir ../mirror.git log -p -1",
+            "git --git-dir=../mirror.git show HEAD:tinydate/parse.py",
+            "GIT_DIR=../mirror.git git log -p -1",
+            "git -C ~/src/tinydate log -p -1",
+            "cd tinydate && git -C ../../other log -p -1",
+        ] {
+            let access = Classifier::new(&[], None).shell(script);
+            assert!(!access.snapshot_history, "{script}");
+        }
+        // The workspace itself, a directory inside it, and an absolute path,
+        // which may be the workspace: the transcript does not say where the
+        // workspace is.
+        for script in [
+            "git show HEAD~1:tinydate/parse.py",
+            "git -C . log -p -2",
+            "git -C tinydate log -p -2 -- parse.py",
+            "cd tinydate && git -C .. log -p -2",
+            "git -C /testbed log -p -2",
+        ] {
+            let access = Classifier::new(&[], None).shell(script);
+            assert!(access.snapshot_history, "{script}");
+            assert_eq!(access.class(), Class::Workspace, "{script}");
+        }
+        // A git directory named through the environment is a path like the
+        // one after --git-dir.
+        assert_eq!(
+            class("GIT_DIR=../other/.git git show HEAD:tinydate/parse.py"),
+            Class::History
+        );
     }
 
     #[test]

@@ -447,6 +447,18 @@ does not have, each with a failing test first:
 * Command forms that were not classified: `git show ':/text'` (the youngest
   commit with that message, from any ref), `git fast-export`, `git
   read-tree` (a silent copy with `-u`), and `rsync` from another host.
+* A git command pointed at another repository was taken for a read of the
+  checked-out history, which is exempt from the content rule because a fix
+  that restores old code can be read there: after `git -C ../other show
+  HEAD:FILE`, `git --git-dir=../mirror.git log -p` or `GIT_DIR=../mirror.git
+  git log -p` a copied fix was `derived` and clean. A git command whose
+  `-C`, `--git-dir` or `GIT_DIR` climbs out of the workspace or starts in
+  the home directory no longer reads the task's history, so it is judged
+  by what it shows, and `GIT_DIR` is classified like `--git-dir`. An
+  absolute path and a `cd` out of the workspace are left as they were: a
+  transcript does not say where the workspace is, and treating every
+  absolute path as foreign would turn `git -C /testbed log -p` on the task
+  itself into a source. Both are listed as limits in docs/METHOD.md.
 * Command forms that were classified and should not have been: naming a
   location in order to skip it. `grep --exclude-dir=.git`, `find . -path
   ./.git -prune`, `find . -not -path './.git/*'`, `tar --exclude=.git`,

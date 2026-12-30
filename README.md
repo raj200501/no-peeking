@@ -631,7 +631,14 @@ The full notes are in [docs/DESIGN.md](docs/DESIGN.md).
   gzip and tar are not decoded.
 * **Places nobody named.** `audit` examines the workspace, the `--include`
   directories and linked work trees. A cache elsewhere in the image has to
-  be passed with `--include`.
+  be passed with `--include`. `trace` knows git history, the usual cache
+  and package locations and the network; a read from another directory
+  outside the workspace counts only when its output shows the reference
+  fix, and a copy from there leaves added lines that no step accounts for:
+  the verdict is `derived` and the run is reported as not clean. A git
+  command run on another repository through an absolute path, or after a
+  `cd` out of the workspace, is taken for a command on the task's own
+  history ([docs/METHOD.md](docs/METHOD.md), section 6).
 * **Whether the reference fix is right,** whether the tests are, or whether
   the task is solvable without it.
 
@@ -714,6 +721,9 @@ Not done yet:
 * crediting a silent copy with the file it wrote, instead of crediting the
   earliest copy with every line nobody wrote;
 * aligning removed lines, for fixes that add nothing;
+* knowing where the workspace is, so that a git command run on another
+  repository through an absolute path or after `cd` is not taken for the
+  task's own history;
 * decoding base64 and hex in observations;
 * zip64, bzip2 and xz archives;
 * tagged releases with prebuilt binaries; Windows has not been tested.

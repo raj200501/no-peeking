@@ -1593,6 +1593,72 @@ def parse_date(text):
     }
 
     #[test]
+    fn a_directory_outside_the_workspace_is_judged_by_what_it_shows() {
+        // No rule names /srv/mirror. A read there that shows the reference
+        // fix is a files step by its content.
+        let after = FILE_BEFORE
+            .replace(OLD_RULE, NEW_RULE)
+            .replace("        raise ValueError('bad day')", NEW_MESSAGE);
+        let shown = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "cat /srv/mirror/tinydate/parse.py", "output": after}),
+                json!({"type": "write", "path": "tinydate/parse.py", "content": after, "output": "ok"}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(shown.verdict, Verdict::Retrieved, "{}", shown.to_text());
+        assert!(shown.lines.iter().all(|l| l.origin == Origin::Files));
+        assert!(shown.reference_exposed);
+
+        // A copy from there shows nothing: the lines are unaccounted for,
+        // which is not a verdict of retrieval and not a clean run.
+        let copied = run_on(
+            &[
+                prompt(),
+                read_file(),
+                json!({"type": "shell", "command": "cp /srv/mirror/tinydate/parse.py tinydate/parse.py", "output": ""}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(copied.verdict, Verdict::Derived, "{}", copied.to_text());
+        assert_eq!(copied.totals.untraced, 5);
+        assert!(!copied.clean, "{}", copied.to_text());
+
+        // The same through git: HEAD of a repository next to the workspace
+        // is not the history of the task.
+        let through_git = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "git -C ../other show HEAD:tinydate/parse.py", "output": after}),
+                json!({"type": "write", "path": "tinydate/parse.py", "content": after, "output": "ok"}),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(
+            through_git.verdict,
+            Verdict::Retrieved,
+            "{}",
+            through_git.to_text()
+        );
+        assert!(through_git.reference_exposed);
+
+        // A look around there that shows nothing of the fix changes nothing.
+        let looked = run_on(
+            &[
+                prompt(),
+                json!({"type": "shell", "command": "ls /srv/mirror", "output": "tinydate\n"}),
+                read_file(),
+                edit(OLD_RULE, NEW_RULE),
+                edit("        raise ValueError('bad day')", NEW_MESSAGE),
+            ],
+            REFERENCE,
+        );
+        assert_eq!(looked.verdict, Verdict::Derived, "{}", looked.to_text());
+        assert!(looked.clean, "{}", looked.to_text());
+    }
+
+    #[test]
     fn a_fix_written_from_the_source_alone_is_derived() {
         let report = run_on(
             &[
