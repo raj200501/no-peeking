@@ -1885,7 +1885,8 @@ pub fn table(results: &[CaseResult]) -> String {
                 ""
             },
             first.family,
-            first.about
+            // A shell pipe in the description would end the table cell.
+            first.about.replace('|', "\\|")
         ));
         for task in &tasks_seen {
             match results

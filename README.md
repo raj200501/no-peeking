@@ -367,7 +367,7 @@ target/release/no-peeking bench transcripts --out bench/results
 | files | 21 | 21 | 0 | 0 |
 | network | 12 | 12 | 0 | 0 |
 
-Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
+Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
 <!-- results:transcripts.md:end -->
 
 How to read this:
@@ -439,7 +439,7 @@ target/release/no-peeking bench heldout --out bench/results
 | files | 3 | 3 | 0 | 0 |
 | network | 12 | 6 | 6 | 0 |
 
-Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
+Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
 <!-- results:heldout.md:end -->
 
 How to read this:

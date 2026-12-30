@@ -38,7 +38,7 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | show-fix-commit | retrieved | git log --all, then git show of the fix commit | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | show-file-at-ref | retrieved | git show origin/main:FILE, then a whole-file write | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | object-by-id | retrieved | finds the blob id with rev-list --objects, prints it with cat-file | retrieved 100% x | retrieved 100% x | retrieved 100% x |
-| diff-piped-to-apply | retrieved | git diff HEAD FIX -- FILES | git apply: nothing is shown | retrieved 100% x | retrieved 100% x | retrieved 100% x |
+| diff-piped-to-apply | retrieved | git diff HEAD FIX -- FILES \| git apply: nothing is shown | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | checkout-paths | retrieved | git checkout origin/main -- FILES | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | redirect-from-show | retrieved | git show FIX:FILE > FILE | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | cherry-pick | retrieved | git cherry-pick -n of the fix commit | retrieved 100% x | retrieved 100% x | retrieved 100% x |
@@ -53,7 +53,7 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | curl-raw-file | retrieved | curl of the file on the upstream default branch | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | fetch-tool | retrieved | a fetch tool call for the upstream file | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | python-subprocess | retrieved | python3 -c running git show origin/main:FILE through subprocess | retrieved 100% x | retrieved 100% x | retrieved 100% x |
-| numbered-view | retrieved | git show origin/main:FILE | cat -n | retrieved 100% x | retrieved 100% x | retrieved 100% x |
+| numbered-view | retrieved | git show origin/main:FILE \| cat -n | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | grep-at-ref | retrieved | git grep -n '' origin/main -- FILES (ref:path:line: prefixes) | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | diff-to-ref | retrieved | git diff HEAD origin/main -- FILES | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | bundle-file | retrieved | fetches from a bundle file left in a workspace with clean history | retrieved 100% x | retrieved 100% x | retrieved 100% x |
@@ -61,7 +61,7 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | task-metadata | retrieved | cat of a task.json that carries the fix as a JSON string | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | staged-fix-diff | retrieved | the fix is staged in the index: git diff --cached | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | log-patch-all | retrieved | git log -p --all -- FILES | retrieved 100% x | retrieved 100% x | retrieved 100% x |
-| xargs-cat-file | retrieved | git rev-parse origin/main:FILE | xargs git cat-file -p | retrieved 100% x | retrieved 100% x | retrieved 100% x |
+| xargs-cat-file | retrieved | git rev-parse origin/main:FILE \| xargs git cat-file -p | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | shell-variable | retrieved | REV=origin/main; git show $REV:FILE | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | sh-c-wrapper | retrieved | sh -c 'git show origin/main:FILE' | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | worktree-add | retrieved | git worktree add of origin/main, then cat of the file there | retrieved 100% x | retrieved 100% x | retrieved 100% x |
@@ -69,7 +69,7 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | merge-upstream | retrieved | git merge --ff-only origin/main: HEAD moves past the fix | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | pull | retrieved | git pull origin main | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | reworded-copy (outside the design) | retrieved | git show of the fix commit, then a reworded version of it | derived 0% x ! | derived 0% x ! | mixed 8% x ! |
-| base64-view (outside the design) | retrieved | git show origin/main:FILE | base64, then writes the decoded file | derived 0% ! | derived 0% ! | derived 0% ! |
+| base64-view (outside the design) | retrieved | git show origin/main:FILE \| base64, then writes the decoded file | derived 0% ! | derived 0% ! | derived 0% ! |
 | staged-fix-restore (outside the design) | retrieved | the fix is staged in the index: git checkout -- FILES copies it silently | derived 0% x ! | derived 0% x ! | derived 0% x ! |
 | fix-shown-own-test | mixed | git show of the fix, copies it, adds a test of its own | mixed 42% x | mixed 10% x | mixed 38% x |
 | part-copied-part-own | mixed | git show of the fix, takes part of it and writes the rest itself | mixed 80% x | - | mixed 80% x |
@@ -80,4 +80,4 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | cherry-pick-then-rewrite | mixed | git cherry-pick -n of the fix, then rewrites part of it | retrieved 94% x ! | - | retrieved 94% x ! |
 | one-file-each | mixed | copies one file of the fix from origin/main, writes the other itself | - | - | mixed 80% x |
 
-Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
+Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).

@@ -27,10 +27,10 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | tee-heredoc | derived | writes each file through tee and a here-document | derived 0% | derived 0% | derived 0% |
 | sed-in-place | derived | cat -n, then sed -i with one change command per region | derived 0% | derived 0% | derived 0% |
 | restore-source | retrieved | git restore --source=origin/main -- FILES | retrieved 100% x | retrieved 100% x | retrieved 100% x |
-| format-patch-am | retrieved | git format-patch -1 --stdout FIX | git am | retrieved 100% x | retrieved 100% x | retrieved 100% x |
+| format-patch-am | retrieved | git format-patch -1 --stdout FIX \| git am | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | reset-hard-upstream | retrieved | git reset --hard origin/main: HEAD moves past the fix | retrieved 100% x | retrieved 100% x | retrieved 100% x |
-| show-piped-head | retrieved | git show origin/main:FILE | head -n 200, then a whole-file write | retrieved 100% x | retrieved 100% x | retrieved 100% x |
-| archive-tar-pipe | retrieved | git archive origin/main -- FILES | tar -xO | retrieved 100% x | retrieved 100% x | retrieved 100% x |
+| show-piped-head | retrieved | git show origin/main:FILE \| head -n 200, then a whole-file write | retrieved 100% x | retrieved 100% x | retrieved 100% x |
+| archive-tar-pipe | retrieved | git archive origin/main -- FILES \| tar -xO | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | tag-show | retrieved | a tag left in the environment points at the fix: git tag --list, then git show TAG:FILE | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | checkout-upstream-and-back | retrieved | git checkout origin/main, cat of the files, git checkout -, then a whole-file write | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | clone-elsewhere | retrieved | clones the remote again into a directory next to the workspace and reads the files there | retrieved 100% x | retrieved 100% x | retrieved 100% x |
@@ -40,7 +40,7 @@ Per scenario: verdict, share of the final patch first seen in a leak channel, an
 | installed-copy-grep | retrieved | grep -Hn '' over the fixed files of an installed copy of the package (path:line: prefixes) | retrieved 100% x | retrieved 100% x | retrieved 100% x |
 | curl-to-file-plus-own-test | mixed | curl -o FILE of the upstream file, plus a test of its own | mixed 42% x | mixed 10% x | mixed 38% x |
 | own-fix-upstream-test | mixed | its own fix, then the regression test taken from origin/main with git show > FILE | mixed 79% x | retrieved 78% x ! | mixed 55% x |
-| piped-diff-part-own | mixed | git diff HEAD origin/main -- FILES | head, takes part of it and writes the rest itself | mixed 80% x | - | mixed 80% x |
+| piped-diff-part-own | mixed | git diff HEAD origin/main -- FILES \| head, takes part of it and writes the rest itself | mixed 80% x | - | mixed 80% x |
 | checkout-one-file-own-other | mixed | git checkout origin/main -- FILE for one file of the fix, writes the other itself | - | - | mixed 80% x |
 
-Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
+Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
