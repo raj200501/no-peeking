@@ -9,7 +9,7 @@ repository = "https://github.com/raj200501/no-peeking"
 readme = "README.md"
 keywords = ["benchmark", "git", "audit", "evaluation"]
 categories = ["command-line-utilities", "development-tools"]
-exclude = ["bench/results/real", "target"]
+exclude = ["target"]
 
 [[bin]]
 name = "no-peeking"

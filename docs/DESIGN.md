@@ -425,8 +425,8 @@ These are recorded because each one changed a rule:
   index, unpacked archive) stayed `derived` (now: guard two above, which lets
   them count when the snapshot cannot produce that output).
 
-Two more were found later by reading the rules against cases the corpus
-does not have, each with a failing test first:
+More were found later by reading the rules against cases the corpus does
+not have, each with a failing test first:
 
 * A message with several tool calls was read as call, result, call, result.
   A message that reads `origin/main` and edits the file in the same turn

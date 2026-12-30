@@ -3,10 +3,10 @@
 Deterministic answer-leakage checks for coding benchmarks. `audit` finds
 every place the reference fix is reachable inside a task workspace, `trace`
 reads an agent transcript and says where each line of the final patch was
-first seen, and `seal` produces a clean workspace and proves it clean. Every
-judgment comes with evidence a reviewer can check by hand: an object id, the
-matched lines, the step of the transcript, and a command that repeats the
-observation without the tool.
+first seen, and `seal` writes a clean copy of the workspace and audits it in
+strict mode. Every judgment comes with evidence a reviewer can check by
+hand: an object id, the matched lines, the step of the transcript, and a
+command that repeats the observation without the tool.
 
 <!-- example:begin -->
 ```text
@@ -428,7 +428,9 @@ Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 G
 How to read this:
 
 * **The corpus is not held out.** Its first run showed misses, and the rules
-  were fixed against it (docs/DESIGN.md lists the five defects). The first
+  were fixed against it; the five hazards are listed in
+  [docs/DESIGN.md](docs/DESIGN.md#hazards-that-were-found-and-fixed-while-building-the-transcript-corpus).
+  The first
   two rows are the accuracy of a tool that has seen these scenarios. The
   scenarios in the next section were written afterwards.
 * **Forms outside the design are missed.** A reworded copy of the fix, a
@@ -692,9 +694,10 @@ The full notes are in [docs/DESIGN.md](docs/DESIGN.md).
   outside the workspace counts only when its output shows the reference
   fix, and a copy from there leaves added lines that no step accounts for:
   the verdict is `derived` and the run is reported as not clean. A git
-  command run on another repository through an absolute path, or after a
-  `cd` out of the workspace, is taken for a command on the task's own
-  history ([docs/METHOD.md](docs/METHOD.md), section 6).
+  command run on another repository through an absolute path, after a `cd`
+  out of the workspace, or with a `GIT_DIR` that an earlier command set
+  with `export`, is taken for a command on the task's own history
+  ([docs/METHOD.md](docs/METHOD.md), section 6).
 * **Whether the reference fix is right,** whether the tests are, or whether
   the task is solvable without it.
 
@@ -778,8 +781,8 @@ Not done yet:
   earliest copy with every line nobody wrote;
 * aligning removed lines, for fixes that add nothing;
 * knowing where the workspace is, so that a git command run on another
-  repository through an absolute path or after `cd` is not taken for the
-  task's own history;
+  repository through an absolute path, after `cd` or with an exported
+  `GIT_DIR` is not taken for the task's own history;
 * decoding base64 and hex in observations;
 * zip64, bzip2 and xz archives;
 * tagged releases with prebuilt binaries; Windows and git older than 2.43
