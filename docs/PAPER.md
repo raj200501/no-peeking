@@ -153,12 +153,13 @@ Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.10GHz, 4 cores, 16 G
 <!-- results:transcripts.md:end -->
 
 The second table shows the channel to which the leaked lines of a run were
-attributed. Of the nine scenarios in forms the design does not cover (for
-example a git command run on another repository through an absolute path),
-eight are called derived and one mixed, so none is recognised as retrieved.
-Six of the nine still end with exit status 1, because a derived verdict
-alone does not make a run clean. They are kept in the corpus and in the
-table.
+attributed. Of the nine runs in forms the design does not cover (a reworded
+copy of the fix, a base64 view of it, and a copy out of an index that was
+staged before the run), eight are called derived and one mixed, so none is
+recognised as retrieved. Six of the nine still end with exit status 1: the
+reworded copies because a step showed the fix, the copies out of the index
+because no step accounts for the copied lines. The base64 views end with
+exit status 0. All nine are kept in the corpus and in the table.
 
 ### 3.3 Held-out scenarios
 
