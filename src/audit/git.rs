@@ -89,20 +89,24 @@ fn parse_commit(data: &[u8]) -> CommitInfo {
 }
 
 /// `git rev-list --objects` with the given arguments; calls `each` with the
-/// id and the path git prints next to trees and blobs. Returns false when the
-/// walk could not run (for example no revisions at all).
-fn rev_list(git: &Git, args: &[&str], mut each: impl FnMut(Oid, &[u8])) -> bool {
+/// id and the path git prints next to trees and blobs, and stops the walk
+/// when `each` returns false. Returns false when the walk could not run (for
+/// example no revisions at all).
+fn rev_list(git: &Git, args: &[&str], mut each: impl FnMut(Oid, &[u8]) -> bool) -> bool {
     let mut full = vec!["rev-list", "--objects", "--missing=allow-any"];
     full.extend_from_slice(args);
-    git.lines(&full, None, |line| {
+    git.lines_until(&full, None, |line| {
         let end = line.iter().position(|b| *b == b' ').unwrap_or(line.len());
-        if let Some(oid) = Oid::parse(&line[..end]) {
-            let path = if end < line.len() {
-                &line[end + 1..]
-            } else {
-                &line[end..]
-            };
-            each(oid, path);
+        match Oid::parse(&line[..end]) {
+            Some(oid) => {
+                let path = if end < line.len() {
+                    &line[end + 1..]
+                } else {
+                    &line[end..]
+                };
+                each(oid, path)
+            }
+            None => true,
         }
     })
     .is_ok()
@@ -154,24 +158,52 @@ struct Reach {
     index: HashSet<Oid>,
 }
 
-fn compute_reach(git: &Git, git_dir: Option<&Path>, head: Option<&str>) -> Reach {
+/// Says how each object in `wanted` can be reached. A walk leaves out what
+/// the classes before it reach, takes the objects it finds off the list, and
+/// stops when the list is empty: only the wanted objects are kept, and a
+/// long history is not walked to its end for objects that were found early.
+fn compute_reach(
+    git: &Git,
+    git_dir: Option<&Path>,
+    head: Option<&str>,
+    mut wanted: HashSet<Oid>,
+) -> Reach {
     let mut reach = Reach::default();
-    let mut args = vec!["--all"];
+    if wanted.is_empty() {
+        return reach;
+    }
+    // Oldest commit first, each followed by its trees and blobs. An object is
+    // named by the path under which it first appears beyond `HEAD`, and a fix
+    // that sits right after the base commit is found before the later
+    // history is read.
+    let mut args = vec!["--reverse", "--in-commit-order", "--all"];
     if let Some(head) = head {
         args.extend(["--not", head]);
     }
     rev_list(git, &args, |oid, path| {
-        reach
-            .refs
-            .insert(oid, String::from_utf8_lossy(path).into_owned());
+        if wanted.remove(&oid) {
+            reach
+                .refs
+                .insert(oid, String::from_utf8_lossy(path).into_owned());
+        }
+        !wanted.is_empty()
     });
+    if wanted.is_empty() {
+        return reach;
+    }
     let mut args = vec!["--reflog", "--not", "--all"];
     args.extend(head);
     rev_list(git, &args, |oid, _| {
-        reach.reflog.insert(oid);
+        if wanted.remove(&oid) {
+            reach.reflog.insert(oid);
+        }
+        !wanted.is_empty()
     });
     if let Some(git_dir) = git_dir {
         for name in PSEUDO_REFS {
+            if wanted.is_empty() {
+                return reach;
+            }
             let ids = pseudo_ids(git_dir, name);
             if ids.is_empty() {
                 continue;
@@ -181,14 +213,23 @@ fn compute_reach(git: &Git, git_dir: Option<&Path>, head: Option<&str>) -> Reach
             args.extend(["--not", "--all", "--reflog"]);
             args.extend(head);
             rev_list(git, &args, |oid, _| {
-                reach.pseudo.entry(oid).or_insert_with(|| name.to_string());
+                if wanted.remove(&oid) {
+                    reach.pseudo.insert(oid, name.to_string());
+                }
+                !wanted.is_empty()
             });
         }
+    }
+    if wanted.is_empty() {
+        return reach;
     }
     let mut args = vec!["--indexed-objects", "--not", "--all", "--reflog"];
     args.extend(head);
     rev_list(git, &args, |oid, _| {
-        reach.index.insert(oid);
+        if wanted.remove(&oid) {
+            reach.index.insert(oid);
+        }
+        !wanted.is_empty()
     });
     reach
 }
@@ -267,6 +308,7 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
     if let Some(head) = &head {
         rev_list(git, &[head], |oid, _| {
             head_objects.insert(oid);
+            true
         });
     }
     let nothing: HashSet<Oid> = HashSet::new();
@@ -356,7 +398,14 @@ fn audit_store(ctx: &Ctx, store: &Store, sink: &mut Sink) -> Result<(), String> 
     // 5. Reachability classes, only when there is something to locate.
     let any_hit = !id_hits.is_empty() || !abbrev_hits.is_empty() || !content_hits.is_empty();
     let reach = if any_hit {
-        compute_reach(git, git_dir.as_deref(), head.as_deref())
+        let wanted: HashSet<Oid> = id_hits
+            .iter()
+            .map(|hit| hit.0)
+            .chain(abbrev_hits.iter().map(|hit| hit.0))
+            .chain(content_hits.iter().map(|hit| hit.0))
+            .filter(|oid| !head_objects.contains(oid))
+            .collect();
+        compute_reach(git, git_dir.as_deref(), head.as_deref(), wanted)
     } else {
         Reach::default()
     };

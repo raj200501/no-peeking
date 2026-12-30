@@ -488,50 +488,59 @@ target/release/no-peeking bench scale --sizes 1000,10000,100000,1000000 --out be
 <!-- results:scale.md:begin -->
 | layout | commits | objects in the store | not reachable from HEAD | blobs compared | store | tracked files | seal | audit, median (min to max) | git rev-list --objects HEAD alone | peak memory | findings (definitive) |
 |---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|
-| packed, base commit near the tip | 200 | 1010 | 25 | 5 (0.0 MiB) | 0.2 MiB | 27 | - | 0.06 s (0.05 to 0.06) | 0.00 s | 5 MiB | 2 (1) |
-| packed, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 0.2 MiB | 17 | - | 0.06 s (0.06 to 0.06) | 0.00 s | 5 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 22 | 0 | 0 (0.0 MiB) | 0.0 MiB | 17 | 0.11 s | 0.05 s (0.05 to 0.05) | 0.00 s | 4 MiB | 0 (0) |
-| loose objects, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 3.9 MiB | 17 | - | 0.09 s (0.09 to 0.10) | 0.00 s | 5 MiB | 2 (1) |
-| packed, base commit near the tip | 2000 | 10010 | 25 | 5 (0.0 MiB) | 1.6 MiB | 207 | - | 0.15 s (0.14 to 0.15) | 0.04 s | 5 MiB | 2 (1) |
-| packed, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 1.6 MiB | 107 | - | 0.18 s (0.17 to 0.19) | 0.00 s | 7 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 112 | 0 | 0 (0.0 MiB) | 0.0 MiB | 107 | 0.21 s | 0.06 s (0.06 to 0.06) | 0.00 s | 5 MiB | 0 (0) |
-| loose objects, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 45.9 MiB | 107 | - | 0.58 s (0.56 to 0.61) | 0.01 s | 7 MiB | 2 (1) |
-| packed, base commit near the tip | 20000 | 100010 | 25 | 5 (0.0 MiB) | 31.8 MiB | 2007 | - | 2.56 s (2.51 to 2.58) | 1.84 s | 12 MiB | 2 (1) |
-| packed, base commit near the root | 20000 | 100010 | 94995 | 18999 (11.3 MiB) | 31.3 MiB | 1007 | - | 2.91 s (2.89 to 4.20) | 0.04 s | 29 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 1012 | 0 | 0 (0.0 MiB) | 0.4 MiB | 1007 | 2.56 s | 0.07 s (0.06 to 0.07) | 0.00 s | 5 MiB | 0 (0) |
-| packed, base commit near the tip | 200000 | 1000010 | 25 | 5 (0.0 MiB) | 589.7 MiB | 5007 | - | 60.05 s (59.87 to 61.51) | 44.22 s | 109 MiB | 2 (1) |
-| packed, base commit near the root | 200000 | 1000010 | 949995 | 189999 (112.9 MiB) | 589.9 MiB | 5007 | - | 61.97 s (61.70 to 64.54) | 1.93 s | 311 MiB | 2 (1) |
-| sealed copy of the row above (strict audit) | 1 | 5012 | 0 | 0 (0.0 MiB) | 1.9 MiB | 5007 | 57.88 s | 0.13 s (0.13 to 0.13) | 0.01 s | 7 MiB | 0 (0) |
+| packed, base commit near the tip | 200 | 1010 | 25 | 5 (0.0 MiB) | 0.2 MiB | 27 | - | 0.05 s (0.05 to 0.05) | 0.00 s | 5 MiB | 2 (1) |
+| packed, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 0.2 MiB | 17 | - | 0.05 s (0.05 to 0.05) | 0.00 s | 5 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 22 | 0 | 0 (0.0 MiB) | 0.0 MiB | 17 | 0.11 s | 0.04 s (0.04 to 0.04) | 0.00 s | 5 MiB | 0 (0) |
+| loose objects, base commit near the root | 200 | 1010 | 945 | 189 (0.1 MiB) | 3.9 MiB | 17 | - | 0.08 s (0.08 to 0.08) | 0.00 s | 5 MiB | 2 (1) |
+| packed, base commit near the tip | 2000 | 10010 | 25 | 5 (0.0 MiB) | 1.6 MiB | 207 | - | 0.11 s (0.11 to 0.12) | 0.03 s | 5 MiB | 2 (1) |
+| packed, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 1.6 MiB | 107 | - | 0.11 s (0.11 to 0.11) | 0.00 s | 6 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 112 | 0 | 0 (0.0 MiB) | 0.0 MiB | 107 | 0.17 s | 0.04 s (0.04 to 0.04) | 0.00 s | 5 MiB | 0 (0) |
+| loose objects, base commit near the root | 2000 | 10010 | 9495 | 1899 (1.1 MiB) | 45.9 MiB | 107 | - | 0.40 s (0.40 to 0.42) | 0.01 s | 6 MiB | 2 (1) |
+| packed, base commit near the tip | 20000 | 100010 | 25 | 5 (0.0 MiB) | 31.8 MiB | 2007 | - | 2.14 s (2.09 to 2.54) | 1.70 s | 12 MiB | 2 (1) |
+| packed, base commit near the root | 20000 | 100010 | 94995 | 18999 (11.3 MiB) | 31.3 MiB | 1007 | - | 0.78 s (0.76 to 0.93) | 0.04 s | 16 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 1012 | 0 | 0 (0.0 MiB) | 0.4 MiB | 1007 | 2.29 s | 0.06 s (0.06 to 0.06) | 0.00 s | 5 MiB | 0 (0) |
+| packed, base commit near the tip | 200000 | 1000010 | 25 | 5 (0.0 MiB) | 589.7 MiB | 5007 | - | 46.32 s (45.90 to 55.87) | 58.20 s | 109 MiB | 2 (1) |
+| packed, base commit near the root | 200000 | 1000010 | 949995 | 189999 (112.9 MiB) | 589.9 MiB | 5007 | - | 9.53 s (9.43 to 12.16) | 1.79 s | 103 MiB | 2 (1) |
+| sealed copy of the row above (strict audit) | 1 | 5012 | 0 | 0 (0.0 MiB) | 1.9 MiB | 5007 | 56.79 s | 0.12 s (0.12 to 0.12) | 0.01 s | 7 MiB | 0 (0) |
 
 Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
 <!-- results:scale.md:end -->
 
 How to read this:
 
-* **The time is git's walk.** With the base near the tip the audit spends
-  most of its time in `git rev-list --objects HEAD`, which the table lists
-  separately: 44.22 s of 60.05 s at 1,000,010 objects. With the base near
-  the root that walk is short (1.93 s), and most of the time goes into a
-  second walk, over everything beyond `HEAD`, from which the audit says how
-  each reported object can be reached.
-* **Memory grows with the store.** The audit holds the ids of all objects,
-  and for the objects beyond `HEAD` the path each is reached by: 109 MiB
-  and 311 MiB for the two layouts at 1,000,010 objects. Peak memory is that
-  of the audit process; the git processes it starts are not included.
+* **Most of the time is git's walk of the checked-out history.** With the
+  base near the tip the audit does little besides `git rev-list --objects
+  HEAD`, which the table also times by itself: 1.70 s of 2.14 s
+  at 100,010 objects. With the base near the root that walk is short, and
+  the time goes into listing the store and reading the commits and blobs
+  beyond `HEAD`: 9.53 s at 1,000,010 objects.
+* **Locating the findings is cheap when the fix follows the base commit.**
+  To say how a reported object can be reached, the audit walks the history
+  beyond `HEAD` oldest commit first and stops when every reported object
+  has been found. In these repositories the fix is the first commit after
+  the base, as it is in a task made from a fix and its parent, so the walk
+  ends almost at once. A reported object that only the newest commits
+  reach, or that no ref reaches, costs a walk of that whole history.
+* **Memory grows with the store.** The audit holds the id of every object:
+  109 MiB and 103 MiB for the two layouts at 1,000,010 objects. Peak
+  memory is that of the audit process; the git processes it starts are not
+  included.
 * **The sealed copy does not depend on the history.** Sealing the largest
-  workspace takes 57.88 s, nearly all of it writing the bundle; the strict
-  audit of the copy takes 0.13 s.
+  workspace takes 56.79 s, nearly all of it writing the bundle; the strict
+  audit of the copy takes 0.12 s.
 * **The generated files are small,** so the megabytes compared are low for
   the number of objects: a store with large blobs costs more per object. The
   generator keeps up to 5,000 files in one directory and writes a new
   version of that directory with every commit, so at the largest size a
   walk reads 200,000 versions of a large tree. Repositories of another
   shape will give other numbers.
-* **Timings move between runs.** The machine is a shared virtual machine,
-  and other work ran on it during parts of this run. The range in each cell
-  is the spread of the three runs; an earlier run of the three smaller
-  sizes, kept in the history of `bench/results/scale.md`, was faster by more
-  than that range.
+* **The speed of the machine is not steady.** It is a shared virtual
+  machine. At 1,000,010 objects with the base near the tip, the walk timed
+  by itself (58.20 s) came out slower than the audit that contains it
+  (46.32 s, between 45.90 and 55.87 s in three runs); the two were
+  measured minutes apart. Differences of that size, in this table or
+  between it and the earlier tables in the history of
+  `bench/results/scale.md`, are noise.
 
 ### Real repositories
 
@@ -549,11 +558,11 @@ target/release/no-peeking bench repos --out bench/results    # clones the five p
 <!-- results:repos.md:begin -->
 | project | license | fix (base..fix) | fix size | commits (after the base) | objects | naive workspace: definitive / strong / weak | by channel | audit | seal | sealed copy: objects, findings | bundle restores the fix |
 |---|---|---|---|---:|---:|---|---|---:|---:|---|---|
-| humanize | MIT | Fix `naturalsize()` rounding rollover at unit boundaries (#329) (7574e0cc37..823ad6096e) | 2 files, 15 added lines | 1135 (79) | 6039 | 4 / 2 / 2 | git=8 | 0.13 s | 0.15 s | 166, 0 | yes |
-| pretty-bytes | MIT | Fix precision with the `binary` option (#88) (4186190a6d..c9fd9510ac) | 2 files, 16 added lines | 97 (16) | 464 | 4 / 2 / 4 | git=10 | 0.06 s | 0.09 s | 17, 0 | yes |
-| toml | MIT | Require 2-digit hour (977512833f..59c762d210) | 2 files, 20 added lines | 542 (76) | 3893 | 4 / 2 / 2 | git=8 | 0.15 s | 0.16 s | 674, 0 | yes |
-| schedule | MIT | Fix hour.at('MM:SS') parsing bug (#290) (b3e75d2813..1dab2d43ac) | 2 files, 15 added lines | 404 (66) | 1571 | 4 / 2 / 2 | git=8 | 0.09 s | 0.10 s | 35, 0 | yes |
-| tomli | MIT | Fix exception type given invalid date or datetime (b0691ff9c9..8d34a60115) | 4 files, 14 added lines | 383 (227) | 3716 | 6 / 4 / 2 | git=12 | 0.15 s | 0.15 s | 702, 0 | yes |
+| humanize | MIT | Fix `naturalsize()` rounding rollover at unit boundaries (#329) (7574e0cc37..823ad6096e) | 2 files, 15 added lines | 1135 (79) | 6039 | 4 / 2 / 2 | git=8 | 0.18 s | 0.25 s | 166, 0 | yes |
+| pretty-bytes | MIT | Fix precision with the `binary` option (#88) (4186190a6d..c9fd9510ac) | 2 files, 16 added lines | 97 (16) | 464 | 4 / 2 / 4 | git=10 | 0.09 s | 0.16 s | 17, 0 | yes |
+| toml | MIT | Require 2-digit hour (977512833f..59c762d210) | 2 files, 20 added lines | 542 (76) | 3893 | 4 / 2 / 2 | git=8 | 0.21 s | 0.24 s | 674, 0 | yes |
+| schedule | MIT | Fix hour.at('MM:SS') parsing bug (#290) (b3e75d2813..1dab2d43ac) | 2 files, 15 added lines | 404 (66) | 1571 | 4 / 2 / 2 | git=8 | 0.15 s | 0.17 s | 35, 0 | yes |
+| tomli | MIT | Fix exception type given invalid date or datetime (b0691ff9c9..8d34a60115) | 4 files, 14 added lines | 383 (227) | 3716 | 6 / 4 / 2 | git=12 | 0.20 s | 0.24 s | 702, 0 | yes |
 
 Measured 2026-12-30 (UTC) on Intel(R) Xeon(R) Processor @ 2.60GHz, 4 cores, 16 GiB RAM, Linux 6.18.44-fc-v5796, git 2.43.0, no-peeking 0.1.0 (release build).
 <!-- results:repos.md:end -->
@@ -706,9 +715,6 @@ Not done yet:
   earliest copy with every line nobody wrote;
 * aligning removed lines, for fixes that add nothing;
 * decoding base64 and hex in observations;
-* in `audit`, keeping only the reported objects in the reachability map and
-  stopping that walk once they are found: with the history beyond `HEAD` it
-  is most of the run time and of the memory at 1,000,010 objects;
 * zip64, bzip2 and xz archives;
 * tagged releases with prebuilt binaries; Windows has not been tested.
 

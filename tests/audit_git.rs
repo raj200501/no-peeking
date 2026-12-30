@@ -4,7 +4,9 @@ use no_peeking::audit::{self, AuditOptions};
 use no_peeking::bench::{self, envs, fixture};
 use no_peeking::model::{Channel, Strength};
 use no_peeking::util::TempDir;
-use std::process::Command;
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 #[test]
 fn corpus_cases_behave_as_expected() {
@@ -48,6 +50,168 @@ fn fix_commit_mode_names_the_refs() {
         .count();
     assert_eq!(blobs, 2);
     assert!(report.findings.iter().all(|f| f.channel == Channel::Git));
+}
+
+/// Runs git in `dir` with `input` on stdin and returns what it prints.
+fn git_in(dir: &Path, args: &[&str], input: &[u8], index: Option<&Path>) -> String {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Dev")
+        .env("GIT_AUTHOR_EMAIL", "dev@example.com")
+        .env("GIT_COMMITTER_NAME", "Dev")
+        .env("GIT_COMMITTER_EMAIL", "dev@example.com")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    let mut child = cmd.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let _ = stdin.write_all(input);
+    drop(stdin);
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn objects_of_every_class_are_located_in_one_audit() {
+    let tmp = TempDir::new("it-classes").unwrap();
+    let up = fixture::build_upstream(
+        &tmp.path().join("up.git"),
+        &fixture::UpstreamSpec::default(),
+    )
+    .unwrap();
+    let ws = tmp.path().join("ws");
+    fixture::naive_workspace(&up, &ws).unwrap();
+    // Copies of the fixed file, each with one more line, so that every copy
+    // is its own blob.
+    let copy = |note: &str| -> String {
+        let mut content = up.post_content.clone();
+        content.extend_from_slice(format!("\n# {note}\n").as_bytes());
+        git_in(&ws, &["hash-object", "-w", "--stdin"], &content, None)
+    };
+    // The same, committed on top of the base commit without touching the
+    // work tree.
+    let committed = |note: &str| -> (String, String) {
+        let blob = copy(note);
+        let index = tmp.path().join(format!("{note}.index"));
+        git_in(&ws, &["read-tree", &up.base], b"", Some(&index));
+        let entry = format!("100644,{blob},tinydate/parse.py");
+        git_in(
+            &ws,
+            &["update-index", "--add", "--cacheinfo", &entry],
+            b"",
+            Some(&index),
+        );
+        let tree = git_in(&ws, &["write-tree"], b"", Some(&index));
+        let commit = git_in(
+            &ws,
+            &["commit-tree", &tree, "-p", &up.base, "-m", note],
+            b"",
+            None,
+        );
+        (blob, commit)
+    };
+    // Only the reflog of HEAD remembers the first commit.
+    let (in_reflog, visited) = committed("reflog");
+    git_in(
+        &ws,
+        &["update-ref", "-m", "visit", "HEAD", &visited],
+        b"",
+        None,
+    );
+    git_in(
+        &ws,
+        &["update-ref", "-m", "back", "HEAD", &up.base],
+        b"",
+        None,
+    );
+    // Only ORIG_HEAD names the second.
+    let (in_pseudo, left_behind) = committed("orig-head");
+    std::fs::write(ws.join(".git/ORIG_HEAD"), format!("{left_behind}\n")).unwrap();
+    // Only the index names the third copy, and nothing names the fourth.
+    let in_index = copy("index");
+    let entry = format!("100644,{in_index},tinydate/staged.py");
+    git_in(
+        &ws,
+        &["update-index", "--add", "--cacheinfo", &entry],
+        b"",
+        None,
+    );
+    let dangling = copy("dangling");
+    let in_refs = git_in(
+        &ws,
+        &["rev-parse", &format!("{}:tinydate/parse.py", up.fix)],
+        b"",
+        None,
+    );
+
+    let mut opts = AuditOptions::new(&ws);
+    opts.fix_commit = Some(up.fix.clone());
+    let report = audit::run(&opts).unwrap();
+    for (blob, label) in [
+        (&in_refs, "reachable from refs, not from HEAD"),
+        (&in_reflog, "reachable only from reflogs"),
+        (&in_pseudo, "reachable only from ORIG_HEAD"),
+        (&in_index, "referenced only by the index"),
+        (&dangling, "unreachable (no ref"),
+    ] {
+        let found = report
+            .findings
+            .iter()
+            .any(|f| f.location.contains(&blob[..12]) && f.location.contains(label));
+        let locations: Vec<&str> = report
+            .findings
+            .iter()
+            .map(|f| f.location.as_str())
+            .collect();
+        assert!(found, "{label}: {blob} is not in {locations:#?}");
+    }
+}
+
+#[test]
+fn an_object_is_named_where_it_first_appears_beyond_head() {
+    let tmp = TempDir::new("it-first-path").unwrap();
+    let up = fixture::build_upstream(
+        &tmp.path().join("up.git"),
+        &fixture::UpstreamSpec::default(),
+    )
+    .unwrap();
+    let ws = tmp.path().join("ws");
+    fixture::naive_workspace(&up, &ws).unwrap();
+    // A newer commit on another branch keeps the fixed file under a new name.
+    let index = tmp.path().join("moved.index");
+    let git = |args: &[&str]| git_in(&ws, args, b"", Some(&index));
+    let blob = git(&["rev-parse", &format!("{}:tinydate/parse.py", up.fix)]);
+    git(&["read-tree", &up.fix]);
+    git(&["update-index", "--force-remove", "tinydate/parse.py"]);
+    let entry = format!("100644,{blob},tinydate/parsing.py");
+    git(&["update-index", "--add", "--cacheinfo", &entry]);
+    let tree = git(&["write-tree"]);
+    let moved = git(&["commit-tree", &tree, "-p", &up.fix, "-m", "Move the parser"]);
+    git(&["update-ref", "refs/heads/moved", &moved]);
+
+    let mut opts = AuditOptions::new(&ws);
+    opts.fix_commit = Some(up.fix.clone());
+    let report = audit::run(&opts).unwrap();
+    let finding = report
+        .findings
+        .iter()
+        .find(|f| f.rule == "git.post-fix-blob" && f.location.contains(&blob))
+        .expect("the post-fix blob is reported");
+    assert!(
+        finding.location.contains("(tinydate/parse.py)"),
+        "{}",
+        finding.location
+    );
 }
 
 #[test]

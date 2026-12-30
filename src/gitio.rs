@@ -238,6 +238,24 @@ impl Git {
     where
         F: FnMut(&[u8]),
     {
+        self.lines_until(args, input, |line| {
+            each(line);
+            true
+        })
+    }
+
+    /// Like `lines`, but the command is stopped as soon as `each` returns
+    /// false: the caller has what it was looking for, and the rest of a long
+    /// walk is not worth waiting for.
+    pub fn lines_until<F>(
+        &self,
+        args: &[&str],
+        input: Option<Vec<u8>>,
+        mut each: F,
+    ) -> Result<(), GitError>
+    where
+        F: FnMut(&[u8]) -> bool,
+    {
         let mut child = self
             .command()
             .args(args)
@@ -259,24 +277,37 @@ impl Git {
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut reader = BufReader::with_capacity(1 << 16, stdout);
         let mut line = Vec::with_capacity(256);
+        let mut stopped = false;
         loop {
             line.clear();
-            let read = reader
-                .read_until(b'\n', &mut line)
-                .map_err(|e| Self::error(args, e.to_string()))?;
+            let read = match reader.read_until(b'\n', &mut line) {
+                Ok(read) => read,
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(Self::error(args, e.to_string()));
+                }
+            };
             if read == 0 {
                 break;
             }
             if line.last() == Some(&b'\n') {
                 line.pop();
             }
-            each(&line);
+            if !each(&line) {
+                stopped = true;
+                break;
+            }
+        }
+        if stopped {
+            drop(reader);
+            let _ = child.kill();
         }
         if let Some(handle) = writer {
             let _ = handle.join();
         }
         let status = child.wait().map_err(|e| Self::error(args, e.to_string()))?;
-        if !status.success() {
+        if !stopped && !status.success() {
             return Err(Self::error(args, format!("exited with {status}")));
         }
         Ok(())
@@ -385,5 +416,45 @@ mod tests {
             Some("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")
         );
         assert!(!git.is_repo());
+    }
+
+    #[test]
+    fn a_stream_can_be_stopped_before_the_command_ends() {
+        let tmp = crate::util::TempDir::new("gitio-until").unwrap();
+        let git = Git::new(tmp.path());
+        git.run(&["init", "-q"]).unwrap();
+        for subject in ["one", "two", "three"] {
+            git.run(&[
+                "-c",
+                "user.name=Dev",
+                "-c",
+                "user.email=dev@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                subject,
+            ])
+            .unwrap();
+        }
+        let mut all: Vec<Vec<u8>> = Vec::new();
+        git.lines(&["log", "--format=%s"], None, |line| {
+            all.push(line.to_vec())
+        })
+        .unwrap();
+        assert_eq!(all, [b"three".to_vec(), b"two".to_vec(), b"one".to_vec()]);
+
+        // Stopping after the first line is not a failure of the command.
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        let stopped = git.lines_until(&["log", "--format=%s"], None, |line| {
+            seen.push(line.to_vec());
+            false
+        });
+        assert!(stopped.is_ok());
+        assert_eq!(seen, [b"three".to_vec()]);
+
+        // A command that fails by itself is still an error.
+        let failed = git.lines_until(&["log", "no-such-revision"], None, |_| true);
+        assert!(failed.is_err());
     }
 }

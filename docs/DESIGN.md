@@ -114,14 +114,21 @@ followed by two proofs:
    signature. Foreign commits are streamed the same way for parents and
    dates.
 
-Only when something was found are four more walks run to say how the object is
-reachable, each excluding what the previous ones cover: `rev-list --all`
-(refs, including stash, remote-tracking refs, tags, packed-refs entries and the
-HEADs of linked worktrees), `--reflog`, the ids in pseudo-ref files
-(FETCH_HEAD, ORIG_HEAD, MERGE_HEAD, ...), and `--indexed-objects`. An object
-in none of them is unreachable. For unreachable hits, `git fsck
---connectivity-only --no-reflogs` is run and its dangling tips are quoted in a
-note, as a second mechanism the reviewer can repeat.
+Only when something was found are up to four more walks run to say how each
+reported object is reachable, each excluding what the previous ones cover:
+`rev-list --all` (refs, including stash, remote-tracking refs, tags,
+packed-refs entries and the HEADs of linked worktrees), `--reflog`, the ids in
+pseudo-ref files (FETCH_HEAD, ORIG_HEAD, MERGE_HEAD, ...), and
+`--indexed-objects`. An object in none of them is unreachable. A walk takes
+the objects it finds off the list of reported objects and is stopped when
+the list is empty; a walk with nothing left to find is not started. The first
+walk goes oldest commit first, each commit followed by its trees and blobs
+(`--reverse --in-commit-order`). That names an object by the path under
+which it first appears beyond `HEAD`, and it finds a fix that sits right
+after the base commit, the usual place, before the later history is read.
+For unreachable hits, `git fsck --connectivity-only --no-reflogs` is run and
+its dangling tips are quoted in a note, as a second mechanism the reviewer
+can repeat.
 
 Why plumbing as a streaming source rather than parsing packs:
 
@@ -134,12 +141,33 @@ Why plumbing as a streaming source rather than parsing packs:
 * It is checkable. Every finding carries a `verify` command made of the same
   plumbing, so a reviewer repeats the observation without the tool.
 
-Where the time goes (`no-peeking bench scale`, `bench/results/scale.md`): at
-100,000 objects the baseline walk `git rev-list --objects HEAD` is most of
-the run when the base commit is near the tip, because git has to open every
-tree of the history; when the base commit is near the root the baseline is
-small and the time goes into reading and comparing the foreign blobs. Peak
-memory of the audit process stays in the tens of megabytes in both layouts.
+Where the time goes (`no-peeking bench scale`, `bench/results/scale.md`): the
+baseline walk `git rev-list --objects HEAD` is nearly all of the run when the
+base commit is near the tip, because git has to open every tree of the
+history (1.70 s of 2.14 s at 100,010 objects). When the base
+commit is near the root the baseline is small, and the time goes into listing
+the store and reading the foreign commits and blobs (9.53 s at
+1,000,010 objects). Peak memory of the audit process is the ids of all
+objects: 109 MiB and 103 MiB for the two layouts at that size.
+
+The walks that locate the findings were the largest cost with the base near
+the root until they were changed. The first one used to list every object
+beyond `HEAD`, newest commit first, into a map from id to path: at 1,000,010
+objects the audit took 61.97 s and 311 MiB (`bench scale` at commit
+`11df002`, whose table is in the history of the results file), about 54 s
+of it in that walk by git's own trace. Now only the reported objects are
+kept, the walk goes oldest
+commit first, and it is stopped when they are all found: 9.53 s and
+103 MiB for the same row. The gain depends on where the reported objects
+sit: one that only the newest commits reach, or that no ref reaches, still
+costs the whole walk. With the base near the tip nothing changed, because
+there the locating walks were short already; that row differs between the
+two tables (60.05 s, then 46.32 s) only because the machine's speed
+does: by git's own trace the baseline walk is 96 to 97% of the run in both
+builds. Both builds printed identical JSON reports for
+the eight generated repositories of the table, and `tests/audit_git.rs` has
+one workspace with a reported object in every reachability class and one
+with a renamed file.
 
 Why not `git fsck` in the main path: fsck re-walks the whole graph (and, without
 `--connectivity-only`, re-hashes every object) to produce the same

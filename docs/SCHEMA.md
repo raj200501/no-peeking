@@ -171,9 +171,11 @@ The location of an object says how it is reachable: `reachable from HEAD
 (part of the checked-out history)`, `reachable from refs, not from HEAD`,
 `reachable only from reflogs`, `reachable only from FETCH_HEAD` (or another
 pseudo-ref), `referenced only by the index`, or `unreachable (no ref,
-reflog, pseudo-ref or index entry leads to it)`. Objects of a nested
-repository, a submodule store, a bare repository or a bundle carry that
-store as a prefix.
+reflog, pseudo-ref or index entry leads to it)`. An object that refs reach
+and `HEAD` does not is followed by the path under which it first appears in
+the history beyond `HEAD`; objects of the other classes are given by id
+alone. Objects of a nested repository, a submodule store, a bare repository
+or a bundle carry that store as a prefix.
 
 ### files
 
