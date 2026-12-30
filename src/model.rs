@@ -146,7 +146,8 @@ pub struct FixFileSummary {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct FixSummary {
-    /// `patch`, `commit`, `patch+commit` or `none`.
+    /// What the fix was given as: `patch`, `commit` and `tests` joined by
+    /// `+` (`patch+tests`), or `none`.
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub commit: Option<String>,

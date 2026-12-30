@@ -180,6 +180,7 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
         let target = parsed.get_or_insert_with(patch::Patch::default);
         test_start = target.files.len();
         target.files.extend(tests.files);
+        source.push("tests");
     }
     let Some(parsed) = parsed else {
         let spec = commit_full.map(FixSpec::id_only);
