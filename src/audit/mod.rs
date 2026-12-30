@@ -117,6 +117,19 @@ fn is_full_id(text: &str) -> bool {
     (text.len() == 40 || text.len() == 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether a file entry of a patch says anything about content. Headers
+/// without a hunk that could be read, a change of mode and the rename of
+/// an unchanged file do not: the file after such a "fix" is the file as it
+/// was, and every workspace that has the file would be reported.
+fn changes_content(file: &patch::FilePatch) -> bool {
+    let edits = file.hunks.iter().any(|hunk| {
+        hunk.lines
+            .iter()
+            .any(|line| line.kind != patch::LineKind::Context)
+    });
+    edits || file.binary || file.old_blob.is_some() || file.new_blob.is_some()
+}
+
 /// A path of the patch that is absolute or climbs with `..`. The files of a
 /// patch are looked up in the workspace; such a path would be opened
 /// outside it.
@@ -204,7 +217,8 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
     let mut test_start = usize::MAX;
     let mut parsed = match &patch_bytes {
         Some(bytes) => {
-            let parsed = patch::parse(bytes).map_err(|e| format!("fix patch: {e}"))?;
+            let mut parsed = patch::parse(bytes).map_err(|e| format!("fix patch: {e}"))?;
+            parsed.files.retain(changes_content);
             if let (Some(path), Some(file)) = (path_outside(&parsed), &opts.fix_patch) {
                 return Err(format!(
                     "--fix {}: the path {path} leaves the workspace",
@@ -218,7 +232,8 @@ pub fn load_fix(opts: &AuditOptions, sink: &mut Sink) -> Result<(Option<FixSpec>
     if let Some(path) = &opts.tests_patch {
         let bytes = std::fs::read(path)
             .map_err(|e| format!("cannot read tests patch {}: {e}", path.display()))?;
-        let tests = patch::parse(&bytes).map_err(|e| format!("tests patch: {e}"))?;
+        let mut tests = patch::parse(&bytes).map_err(|e| format!("tests patch: {e}"))?;
+        tests.files.retain(changes_content);
         if tests.files.is_empty() {
             return Err(format!(
                 "--tests {}: the patch contains no file changes",

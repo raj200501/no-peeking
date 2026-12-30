@@ -1025,3 +1025,37 @@ fn a_tests_patch_without_file_changes_is_refused() {
         );
     }
 }
+
+#[test]
+fn a_patch_entry_that_changes_no_content_is_not_a_fix() {
+    let tmp = TempDir::new("no-content").unwrap();
+    let (up, base, _) = upstream(tmp.path(), |up| {
+        write(up, "lib/duration.py", POST.as_bytes());
+    });
+    // A workspace without the fix or its history: nothing to find.
+    let ws = tmp.path().join("clean");
+    git(tmp.path(), &["clone", "-q", up.to_str().unwrap(), "clean"]);
+    git(&ws, &["checkout", "-q", "--detach", &base]);
+    std::fs::remove_dir_all(ws.join(".git")).unwrap();
+
+    // File headers without a hunk, and a hunk header that cannot be read:
+    // the unchanged file must not be taken for the file after the fix.
+    for body in [
+        "--- a/lib/duration.py\n+++ b/lib/duration.py\n",
+        "--- a/lib/duration.py\n+++ b/lib/duration.py\n@@ -0,0 +0,0 @@\n",
+    ] {
+        let patch = tmp.path().join("headers.patch");
+        std::fs::write(&patch, body).unwrap();
+        let mut opts = AuditOptions::new(&ws);
+        opts.fix_patch = Some(patch.clone());
+        match audit::run(&opts) {
+            Err(error) => assert!(
+                error.contains("--fix")
+                    && error.contains(&patch.to_string_lossy().to_string())
+                    && error.contains("no file changes"),
+                "{error}"
+            ),
+            Ok(report) => panic!("{body:?}: findings {:?}", report.findings),
+        }
+    }
+}
