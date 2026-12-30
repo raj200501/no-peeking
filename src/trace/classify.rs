@@ -1656,6 +1656,23 @@ mod tests {
     }
 
     #[test]
+    fn a_path_leaves_the_workspace_only_when_the_text_shows_it() {
+        assert!(leaves_workspace("", "../other"));
+        assert!(leaves_workspace("", "./../other/.git"));
+        assert!(leaves_workspace("src", "../../other"));
+        assert!(leaves_workspace("", "~/src/tinydate"));
+        assert!(leaves_workspace("", "'../other'"));
+        assert!(!leaves_workspace("", "."));
+        assert!(!leaves_workspace("", "vendor/lib"));
+        assert!(!leaves_workspace("src", ".."));
+        assert!(!leaves_workspace("src/deep", "../../docs"));
+        // Not placed: an absolute path, and a relative one taken from an
+        // absolute directory.
+        assert!(!leaves_workspace("", "/srv/mirror/tinydate.git"));
+        assert!(!leaves_workspace("/testbed", "../other"));
+    }
+
+    #[test]
     fn a_git_command_pointed_at_another_repository_does_not_read_the_snapshot() {
         // HEAD of a repository next to the workspace is not the checked-out
         // history of the task.
